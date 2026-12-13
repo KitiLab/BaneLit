@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 
 /// Text editing state for `<input>` and `<textarea>` with caret, selection, and undo/redo.
