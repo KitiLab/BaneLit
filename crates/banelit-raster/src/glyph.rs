@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use banelit_core::css::FontWeight;
 use banelit_core::fx::Fx;
@@ -32,21 +33,27 @@ pub struct ShapedGlyph {
 }
 
 struct FontEntry {
+    bytes: &'static [u8],
     face: Face<'static>,
-    buzz: rustybuzz::Face<'static>,
+    buzz: OnceLock<rustybuzz::Face<'static>>,
     units_per_em: i64,
 }
 
 impl FontEntry {
     fn from_bytes(bytes: &'static [u8]) -> Self {
         let face = Face::parse(bytes, 0).expect("embedded TTF font must be valid");
-        let buzz = rustybuzz::Face::from_slice(bytes, 0).expect("embedded TTF font must be valid");
         let units_per_em = face.units_per_em() as i64;
         Self {
+            bytes,
             face,
-            buzz,
+            buzz: OnceLock::new(),
             units_per_em,
         }
+    }
+
+    fn buzz_face(&self) -> &rustybuzz::Face<'static> {
+        self.buzz
+            .get_or_init(|| rustybuzz::Face::from_slice(self.bytes, 0).expect("valid TTF"))
     }
 }
 
@@ -135,7 +142,7 @@ impl EmbeddedFont {
         let entry = &self.faces[font_idx];
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(slice);
-        let shaped = rustybuzz::shape(&entry.buzz, &[], buffer);
+        let shaped = rustybuzz::shape(entry.buzz_face(), &[], buffer);
         let scale = font_size.raw() as i64;
         let upem = entry.units_per_em;
 
@@ -311,8 +318,41 @@ pub(crate) fn rasterize_edges(edges: &[(i64, i64, i64, i64)]) -> (i32, i32, i32,
 impl TextMeasurer for EmbeddedFont {
     fn measure_text(&self, text: &str, font_size: Fx, _weight: FontWeight) -> Fx {
         let mut sum = Fx::ZERO;
-        for g in self.shape_text(text, font_size) {
-            sum += g.x_advance;
+        let mut run_start = 0;
+        let mut run_font: Option<usize> = None;
+        let measure_run = |font_idx: usize, slice: &str| -> Fx {
+            let entry = &self.faces[font_idx];
+            let mut buffer = rustybuzz::UnicodeBuffer::new();
+            buffer.push_str(slice);
+            let shaped = rustybuzz::shape(entry.buzz_face(), &[], buffer);
+            let scale = font_size.raw() as i64;
+            let upem = entry.units_per_em;
+            let mut acc = 0i32;
+            for pos in shaped.glyph_positions() {
+                acc += ((pos.x_advance as i64 * scale) / upem) as i32;
+            }
+            Fx::from_raw(acc)
+        };
+
+        for (idx, ch) in text.char_indices() {
+            let f = self.resolve_font_for_char(ch);
+            match run_font {
+                Some(cur) if cur != f => {
+                    sum += measure_run(cur, &text[run_start..idx]);
+                    run_start = idx;
+                    run_font = Some(f);
+                }
+                None => {
+                    run_start = idx;
+                    run_font = Some(f);
+                }
+                _ => {}
+            }
+        }
+        if let Some(cur) = run_font
+            && run_start < text.len()
+        {
+            sum += measure_run(cur, &text[run_start..]);
         }
         sum
     }
