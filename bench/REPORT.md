@@ -8,11 +8,11 @@
 
 | Metric | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app Bundle Size** | **1.61 MB** | 4.01 MB | 248.74 MB |
-| **First Launch (Run 1)** | **523.77 ms** | 1199.88 ms | 1396.31 ms |
-| **Repeat Launch (Runs 2–10 median [min..max])** | **283.53 ms** [272.94..381.65] | 734.26 ms [725.29..1137.45] | 730.00 ms [697.02..1041.58] |
-| **Footprint (All Processes, median [min..max])** | **25.0 MB** [24.0..29.0] | 59.4 MB [53.1..66.4] | 96.0 MB [96.0..96.0] |
-| **Idle CPU (5s settled, median [min..max])** | **0.00%** [0.00..15.80] | 0.50% [0.20..1.60] | 0.40% [0.00..2.20] |
+| **.app Bundle Size** | **1.72 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **295.59 ms** | 944.48 ms | 893.19 ms |
+| **Repeat Launch (Runs 2–10 median [min..max])** | **285.16 ms** [279.44..321.53] | 760.49 ms [730.00..851.88] | 716.00 ms [704.49..852.12] |
+| **Footprint (All Processes, median [min..max])** | **25.0 MB** [25.0..25.0] | 57.0 MB [54.1..66.5] | 96.0 MB [96.0..96.0] |
+| **Idle CPU (5s settled, median [min..max])** | **0.00%** [0.00..2.80] | 0.40% [0.20..0.80] | 0.20% [0.20..0.60] |
 
 Charts (vertical bars, lowest on left, "lower is better"):
 - `bench/charts/size.svg`
@@ -21,8 +21,8 @@ Charts (vertical bars, lowest on left, "lower is better"):
 - `bench/charts/idle_cpu.svg`
 
 ## Processes Included in Footprint (Run 1)
-- **BaneLit (1 process, 29.0 MB)**: `BaneLitNotes` (`29.0 MB`).
-- **Tauri v2 (4 processes, 59.4 MB)**: `TauriNotes` (`24.0 MB`), `com.apple.WebKit.GPU` (`22.0 MB`), `com.apple.WebKit.Networking` (`3.7 MB`), `com.apple.WebKit.WebContent` (`9.7 MB`).
+- **BaneLit (1 process, 25.0 MB)**: `BaneLitNotes` (`25.0 MB`).
+- **Tauri v2 (4 processes, 54.1 MB)**: `TauriNotes` (`24.0 MB`), `com.apple.WebKit.GPU` (`17.0 MB`), `com.apple.WebKit.Networking` (`3.7 MB`), `com.apple.WebKit.WebContent` (`9.4 MB`).
 - **Electron (4 processes, 96.0 MB)**: `Electron` (`32.0 MB`), `Electron Helper (GPU)` (`35.0 MB`), `Electron Helper` (`10.0 MB`), `Electron Helper (Renderer)` (`19.0 MB`).
 
 ## Feature Parity & Differences
