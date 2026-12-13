@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+* { box-sizing: border-box; }
+#wrap { display: flex; flex-direction: column; justify-content: space-between; align-items: center; width: 320px; height: 220px; margin: 16px; padding: 8px; border: 2px solid #1a202c; }
+#wrap > .item { min-width: 80px; max-width: 180px; min-height: 30px; max-height: 60px; flex-basis: 40px; flex-shrink: 1; background-color: rgba(43, 108, 176, 0.8); color: white; border-radius: 6px; padding: 6px; }
+#wrap .sub { background-color: #2f855a; color: white; padding: 6px; width: 140px; }
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <div class="item">Top</div>
+    <div class="sub">Bottom</div>
+  </div>
+</body>
+</html>

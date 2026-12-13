@@ -15,8 +15,19 @@ pub use display_list::{
 pub use framebuffer::{ClipRect, Framebuffer};
 pub use glyph::{EmbeddedFont, RasterizedGlyph};
 
-/// Render an HTML document string to an RGBA8888 Framebuffer.
+/// Render an HTML document string to an RGBA8888 Framebuffer at 1x scale.
 pub fn render_html(file: &str, html: &str, width: u32, height: u32) -> Result<Framebuffer> {
+    render_html_scaled(file, html, width, height, Fx::ONE)
+}
+
+/// Render an HTML document string to an RGBA8888 Framebuffer at `scale` (26.6 fixed-point).
+pub fn render_html_scaled(
+    file: &str,
+    html: &str,
+    width: u32,
+    height: u32,
+    scale: Fx,
+) -> Result<Framebuffer> {
     let doc = parse_html(file, html)?;
     let mut sheets = Vec::new();
     for sb in &doc.styles {
@@ -26,14 +37,11 @@ pub fn render_html(file: &str, html: &str, width: u32, height: u32) -> Result<Fr
     let mut font = EmbeddedFont::new();
     let mut fb = Framebuffer::new(width, height);
     fb.clear(Color::WHITE);
-    if let Some(root) = layout_document(
-        &doc,
-        &styles,
-        Fx::from_int(width as i32),
-        Fx::from_int(height as i32),
-        &font,
-    ) {
-        let dl = build_display_list(&styles, &root);
+    let log_w = Fx::from_int(width as i32).div_fx(scale);
+    let log_h = Fx::from_int(height as i32).div_fx(scale);
+    if let Some(root) = layout_document(&doc, &styles, log_w, log_h, &font) {
+        let dl =
+            build_display_list_scaled(&styles, &root, &std::collections::BTreeMap::new(), scale);
         rasterize(&dl, &mut fb, &mut font);
     }
     Ok(fb)

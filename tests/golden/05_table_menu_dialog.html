@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+table { width: 300px; border-width: 1px; border-style: solid; border-color: #2d3748; margin: 8px; }
+th, td { padding: 4px; border: 1px solid #cbd5e0; font-size: 12px; }
+menu { width: 160px; margin: 8px; background-color: #f7fafc; border: 1px solid #cbd5e0; }
+menuitem { padding: 4px; font-size: 12px; }
+button:disabled { opacity: 0.4; background-color: #718096; color: white; }
+.invis { visibility: hidden; height: 10px; }
+.dlg { margin: 8px; padding: 6px; background-color: #fff5f5; border: 1px solid #c53030; }
+</style>
+</head>
+<body>
+  <table>
+    <thead><tr><th>ColA</th><th>ColB</th></tr></thead>
+    <tbody><tr><td>1</td><td>2</td></tr></tbody>
+  </table>
+  <menu><menuitem>Open</menuitem><menuitem>Save</menuitem></menu>
+  <button disabled="true">Disabled</button>
+  <input type="text" value="in" />
+  <textarea>ta</textarea>
+  <div class="invis">Hidden</div>
+  <dialog open="true" class="dlg">Dialog</dialog>
+</body>
+</html>
