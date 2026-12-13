@@ -143,6 +143,16 @@ impl ApplicationHandler for ShellRunner {
                     w.request_redraw();
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.app.handle_event(UiEvent::MouseUp {
+                    x: self.cursor_pos.0,
+                    y: self.cursor_pos.1,
+                });
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => (-y * 32.0) as i32,

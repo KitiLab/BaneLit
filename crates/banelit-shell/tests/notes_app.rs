@@ -178,6 +178,20 @@ document.getElementById("target").addEventListener("click", () => {
     } else {
         panic!("expected text in #out");
     }
+
+    // Click track above thumb (x=195, y=10) -> page up back to 0
+    app.handle_event(UiEvent::Click { x: 195, y: 10 });
+    assert_eq!(app.state.scroll_offsets.get(&scroller).copied(), Some(0));
+
+    // Click track below thumb (x=195, y=90) -> page down to 50 (clamped to max_scroll)
+    app.handle_event(UiEvent::Click { x: 195, y: 90 });
+    assert_eq!(app.state.scroll_offsets.get(&scroller).copied(), Some(50));
+
+    // Drag thumb from y=80 up to y=10 -> scrolls back to 0
+    app.handle_event(UiEvent::Click { x: 195, y: 80 });
+    app.handle_event(UiEvent::MouseMove { x: 195, y: 10 });
+    app.handle_event(UiEvent::MouseUp { x: 195, y: 10 });
+    assert_eq!(app.state.scroll_offsets.get(&scroller).copied(), Some(0));
     let _ = fs::remove_file(&storage);
 }
 

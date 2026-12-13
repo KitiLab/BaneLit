@@ -35,8 +35,22 @@ pub struct BaneLitApp {
     pub scale_factor: Fx,
     pub permissions: banelit_core::permissions::PermissionPolicy,
     pub recorded_events: Vec<UiEvent>,
+    active_scrollbar: Option<(NodeId, i32)>,
     dirty_layout: bool,
     dirty_paint: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ScrollbarGeom {
+    node: NodeId,
+    track_x: i32,
+    track_y: i32,
+    track_w: i32,
+    track_h: i32,
+    thumb_y: i32,
+    thumb_h: i32,
+    max_scroll: i32,
+    view_h: i32,
 }
 
 impl BaneLitApp {
@@ -93,6 +107,7 @@ impl BaneLitApp {
             scale_factor: Fx::ONE,
             permissions: banelit_core::permissions::PermissionPolicy::standard_app(),
             recorded_events: Vec::new(),
+            active_scrollbar: None,
             dirty_layout: true,
             dirty_paint: true,
         };
@@ -202,6 +217,108 @@ impl BaneLitApp {
         out
     }
 
+    /// Logical scrollbar geometry: (track_x, track_y, track_w, track_h, thumb_y, thumb_h, max_scroll, view_h).
+    fn scrollbar_geometry(
+        &self,
+        b: &LayoutBox,
+        nid: NodeId,
+        acc_scroll_y: i32,
+    ) -> Option<ScrollbarGeom> {
+        if self.styles.get(nid.0).map(|s| s.overflow) != Some(Overflow::Scroll) {
+            return None;
+        }
+        let view_h = b.content_height().to_int_round();
+        let virtual_h = self
+            .state
+            .doc
+            .get_attribute(nid, "data-virtual-height")
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(0);
+        let child_bottom = b
+            .children
+            .iter()
+            .map(|c| (c.y + c.height + c.margin.bottom - b.content_y()).to_int_round())
+            .max()
+            .unwrap_or(0);
+        let total_h = child_bottom.max(virtual_h);
+        let max_scroll = (total_h - view_h).max(0);
+        if max_scroll <= 0 || view_h <= 0 {
+            return None;
+        }
+        let track_x = (b.content_x() + b.content_width() - Fx::from_int(7)).to_int_round();
+        let track_y = (b.content_y() - Fx::from_int(acc_scroll_y)).to_int_round();
+        let track_w = 6;
+        let track_h = view_h;
+        let thumb_h = ((track_h as i64 * view_h as i64) / total_h.max(1) as i64)
+            .max(16)
+            .min(track_h as i64) as i32;
+        let cur_scroll = self.state.scroll_offsets.get(&nid).copied().unwrap_or(0);
+        let thumb_y = track_y
+            + ((track_h - thumb_h) as i64 * cur_scroll as i64 / max_scroll.max(1) as i64) as i32;
+        Some(ScrollbarGeom {
+            node: nid,
+            track_x,
+            track_y,
+            track_w,
+            track_h,
+            thumb_y,
+            thumb_h,
+            max_scroll,
+            view_h,
+        })
+    }
+
+    fn hit_scrollbar(
+        &self,
+        b: &LayoutBox,
+        lx: i32,
+        ly: i32,
+        acc_scroll_y: i32,
+        paint_scrolls: &BTreeMap<NodeId, i32>,
+    ) -> Option<ScrollbarGeom> {
+        let child_scroll = acc_scroll_y
+            + b.node
+                .and_then(|id| paint_scrolls.get(&id).copied())
+                .unwrap_or(0);
+        for c in b.children.iter().rev() {
+            if let Some(hit) = self.hit_scrollbar(c, lx, ly, child_scroll, paint_scrolls) {
+                return Some(hit);
+            }
+        }
+        if let Some(nid) = b.node
+            && let Some(g) = self.scrollbar_geometry(b, nid, acc_scroll_y)
+            && lx >= g.track_x
+            && lx < g.track_x + g.track_w
+            && ly >= g.track_y
+            && ly < g.track_y + g.track_h
+        {
+            return Some(g);
+        }
+        None
+    }
+
+    fn find_scrollbar_geom(
+        &self,
+        b: &LayoutBox,
+        target: NodeId,
+        acc_scroll_y: i32,
+        paint_scrolls: &BTreeMap<NodeId, i32>,
+    ) -> Option<ScrollbarGeom> {
+        if b.node == Some(target) {
+            return self.scrollbar_geometry(b, target, acc_scroll_y);
+        }
+        let child_scroll = acc_scroll_y
+            + b.node
+                .and_then(|id| paint_scrolls.get(&id).copied())
+                .unwrap_or(0);
+        for c in &b.children {
+            if let Some(g) = self.find_scrollbar_geom(c, target, child_scroll, paint_scrolls) {
+                return Some(g);
+            }
+        }
+        None
+    }
+
     fn paint_scrollbars(
         &mut self,
         b: &LayoutBox,
@@ -209,64 +326,38 @@ impl BaneLitApp {
         paint_scrolls: &BTreeMap<NodeId, i32>,
     ) {
         if let Some(nid) = b.node
-            && self.styles.get(nid.0).map(|s| s.overflow) == Some(Overflow::Scroll)
+            && let Some(g) = self.scrollbar_geometry(b, nid, acc_scroll_y)
         {
-            let view_h = b.content_height().to_int_round();
-            let virtual_h = self
-                .state
-                .doc
-                .get_attribute(nid, "data-virtual-height")
-                .and_then(|s| s.parse::<i32>().ok())
-                .unwrap_or(0);
-            let child_bottom = b
-                .children
-                .iter()
-                .map(|c| (c.y + c.height + c.margin.bottom - b.content_y()).to_int_round())
-                .max()
-                .unwrap_or(0);
-            let total_h = child_bottom.max(virtual_h);
-            let max_scroll = (total_h - view_h).max(0);
-            if max_scroll > 0 && view_h > 0 {
-                let scale = self.scale_factor;
-                let track_x = (b.content_x() + b.content_width() - Fx::from_int(7))
-                    .mul_fx(scale)
-                    .to_int_round();
-                let track_y = (b.content_y() - Fx::from_int(acc_scroll_y))
-                    .mul_fx(scale)
-                    .to_int_round();
-                let track_w = Fx::from_int(5).mul_fx(scale).to_int_round().max(2);
-                let track_h = b.content_height().mul_fx(scale).to_int_round().max(1);
-                let thumb_h = ((track_h as i64 * view_h as i64) / total_h.max(1) as i64)
-                    .max(16)
-                    .min(track_h as i64) as i32;
-                let cur_scroll = self.state.scroll_offsets.get(&nid).copied().unwrap_or(0);
-                let thumb_y = track_y
-                    + ((track_h - thumb_h) as i64 * cur_scroll as i64 / max_scroll.max(1) as i64)
-                        as i32;
-                let clip = banelit_raster::ClipRect {
-                    x: 0,
-                    y: 0,
-                    w: self.fb.width as i32,
-                    h: self.fb.height as i32,
-                };
-                self.fb.fill_rect_clipped(
-                    track_x,
-                    track_y,
-                    track_w,
-                    track_h,
-                    Color::rgba(0, 0, 0, 20),
-                    clip,
-                );
-                self.fb.fill_rounded_rect_clipped(
-                    track_x,
-                    thumb_y,
-                    track_w,
-                    thumb_h,
-                    2,
-                    Color::rgba(100, 116, 139, 180),
-                    clip,
-                );
-            }
+            let scale = self.scale_factor;
+            let track_x = Fx::from_int(g.track_x).mul_fx(scale).to_int_round();
+            let track_y = Fx::from_int(g.track_y).mul_fx(scale).to_int_round();
+            let track_w = Fx::from_int(g.track_w).mul_fx(scale).to_int_round().max(2);
+            let track_h = Fx::from_int(g.track_h).mul_fx(scale).to_int_round().max(1);
+            let phys_thumb_y = Fx::from_int(g.thumb_y).mul_fx(scale).to_int_round();
+            let phys_thumb_h = Fx::from_int(g.thumb_h).mul_fx(scale).to_int_round().max(8);
+            let clip = banelit_raster::ClipRect {
+                x: 0,
+                y: 0,
+                w: self.fb.width as i32,
+                h: self.fb.height as i32,
+            };
+            self.fb.fill_rect_clipped(
+                track_x,
+                track_y,
+                track_w,
+                track_h,
+                Color::rgba(0, 0, 0, 20),
+                clip,
+            );
+            self.fb.fill_rounded_rect_clipped(
+                track_x,
+                phys_thumb_y,
+                track_w,
+                phys_thumb_h,
+                2,
+                Color::rgba(100, 116, 139, 180),
+                clip,
+            );
         }
         let child_scroll = acc_scroll_y
             + b.node
@@ -500,10 +591,28 @@ impl BaneLitApp {
                 }
                 self.dirty_paint = true;
             }
+            UiEvent::MouseUp { .. } => {
+                self.active_scrollbar = None;
+            }
             UiEvent::MouseMove { x, y } => {
                 self.last_cursor = (x, y);
                 let (lx, ly) = self.to_logical(x, y);
                 let paint_scrolls = self.paint_scroll_map();
+                if let Some((nid, grab_off)) = self.active_scrollbar {
+                    if let Some(root) = &self.layout
+                        && let Some(g) =
+                            self.find_scrollbar_geom(root, nid, self.scroll_y, &paint_scrolls)
+                    {
+                        let avail = (g.track_h - g.thumb_h).max(1);
+                        let pos = (ly - grab_off - g.track_y).clamp(0, avail);
+                        let next_y = ((pos as i64 * g.max_scroll as i64) / avail as i64) as i32;
+                        self.state.scroll_offsets.insert(nid, next_y);
+                        let _ = self.js.dispatch_event(nid, "scroll", &mut self.state);
+                        self.dirty_paint = true;
+                    }
+                    self.relayout_if_needed();
+                    return;
+                }
                 let hit = self
                     .layout
                     .as_ref()
@@ -527,6 +636,25 @@ impl BaneLitApp {
                 self.last_cursor = (x, y);
                 let (lx, ly) = self.to_logical(x, y);
                 let paint_scrolls = self.paint_scroll_map();
+                if let Some(root) = &self.layout
+                    && let Some(g) = self.hit_scrollbar(root, lx, ly, self.scroll_y, &paint_scrolls)
+                {
+                    if ly >= g.thumb_y && ly < g.thumb_y + g.thumb_h {
+                        self.active_scrollbar = Some((g.node, ly - g.thumb_y));
+                    } else {
+                        let cur = self.state.scroll_offsets.get(&g.node).copied().unwrap_or(0);
+                        let next_y = if ly < g.thumb_y {
+                            (cur - g.view_h).max(0)
+                        } else {
+                            (cur + g.view_h).min(g.max_scroll)
+                        };
+                        self.state.scroll_offsets.insert(g.node, next_y);
+                        let _ = self.js.dispatch_event(g.node, "scroll", &mut self.state);
+                        self.dirty_paint = true;
+                    }
+                    self.relayout_if_needed();
+                    return;
+                }
                 let hit = self
                     .layout
                     .as_ref()

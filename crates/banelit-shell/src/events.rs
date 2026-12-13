@@ -22,6 +22,7 @@ pub enum SpecialKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiEvent {
     Click { x: i32, y: i32 },
+    MouseUp { x: i32, y: i32 },
     MouseMove { x: i32, y: i32 },
     Scroll { dy: i32 },
     KeyChar { ch: char },
@@ -37,6 +38,7 @@ pub fn save_events(path: &Path, events: &[UiEvent]) -> io::Result<()> {
     for ev in events {
         match ev {
             UiEvent::Click { x, y } => out.push_str(&format!("click {x} {y}\n")),
+            UiEvent::MouseUp { x, y } => out.push_str(&format!("up {x} {y}\n")),
             UiEvent::MouseMove { x, y } => out.push_str(&format!("move {x} {y}\n")),
             UiEvent::Scroll { dy } => out.push_str(&format!("scroll {dy}\n")),
             UiEvent::KeyChar { ch } => out.push_str(&format!("char {}\n", *ch as u32)),
@@ -59,6 +61,11 @@ pub fn load_events(path: &Path) -> io::Result<Vec<UiEvent>> {
             ["click", x, y] => {
                 if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                     out.push(UiEvent::Click { x, y });
+                }
+            }
+            ["up", x, y] => {
+                if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                    out.push(UiEvent::MouseUp { x, y });
                 }
             }
             ["move", x, y] => {
