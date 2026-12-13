@@ -1,0 +1,4 @@
+body x=0 y=0 w=800 h=200
+  div x=0 y=0 w=200 h=200
+    div x=60 y=0 w=80 h=40
+    div x=60 y=160 w=80 h=40

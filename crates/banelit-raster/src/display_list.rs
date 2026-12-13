@@ -1,0 +1,261 @@
+use std::collections::BTreeMap;
+
+use banelit_core::css::{BorderStyle, ComputedStyle, Edges, Overflow, Visibility};
+use banelit_core::dom::NodeId;
+use banelit_core::fx::{Color, Fx};
+use banelit_layout::LayoutBox;
+
+use crate::framebuffer::{ClipRect, Framebuffer};
+use crate::glyph::EmbeddedFont;
+
+#[derive(Debug, Clone)]
+pub enum DisplayItem {
+    FillRect {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: Color,
+        radius: i32,
+    },
+    StrokeBorder {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        widths: Edges<i32>,
+        color: Color,
+    },
+    DrawText {
+        x: i32,
+        y: i32,
+        text: String,
+        font_size: Fx,
+        color: Color,
+    },
+    PushClip(ClipRect),
+    PopClip,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DisplayList {
+    pub items: Vec<DisplayItem>,
+}
+
+fn apply_opacity(mut c: Color, opacity: u8) -> Color {
+    if opacity < 255 {
+        c.a = ((c.a as u16 * opacity as u16 + 127) / 255) as u8;
+    }
+    c
+}
+
+pub fn build_display_list(styles: &[ComputedStyle], root: &LayoutBox) -> DisplayList {
+    build_display_list_with_scroll(styles, root, &BTreeMap::new())
+}
+
+pub fn build_display_list_with_scroll(
+    styles: &[ComputedStyle],
+    root: &LayoutBox,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+) -> DisplayList {
+    build_display_list_scaled(styles, root, scroll_offsets, Fx::ONE)
+}
+
+pub fn build_display_list_scaled(
+    styles: &[ComputedStyle],
+    root: &LayoutBox,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+    scale: Fx,
+) -> DisplayList {
+    let mut dl = DisplayList::default();
+    emit_box(styles, root, 0, scroll_offsets, scale, &mut dl);
+    dl
+}
+
+#[inline]
+fn scale_px(v: Fx, scale: Fx) -> i32 {
+    if scale == Fx::ONE {
+        v.to_int_round()
+    } else {
+        v.mul_fx(scale).to_int_round()
+    }
+}
+
+fn emit_box(
+    styles: &[ComputedStyle],
+    b: &LayoutBox,
+    parent_scroll_y: i32,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+    scale: Fx,
+    dl: &mut DisplayList,
+) {
+    let style = b.node.map(|id| &styles[id.0]);
+    let visible = style
+        .map(|s| s.visibility == Visibility::Visible)
+        .unwrap_or(true);
+    let opacity = style.map(|s| s.opacity).unwrap_or(255);
+
+    let scroll_fx = Fx::from_int(parent_scroll_y);
+    let x = scale_px(b.x, scale);
+    let y = scale_px(b.y - scroll_fx, scale);
+    let w = scale_px(b.width, scale);
+    let h = scale_px(b.height, scale);
+
+    if visible && let Some(st) = style {
+        if st.background_color.a > 0 {
+            dl.items.push(DisplayItem::FillRect {
+                x,
+                y,
+                w,
+                h,
+                color: apply_opacity(st.background_color, opacity),
+                radius: scale_px(st.border_radius, scale),
+            });
+        }
+        if st.border_style == BorderStyle::Solid && st.border_color.a > 0 {
+            let widths = Edges {
+                top: scale_px(st.border_width.top, scale),
+                right: scale_px(st.border_width.right, scale),
+                bottom: scale_px(st.border_width.bottom, scale),
+                left: scale_px(st.border_width.left, scale),
+            };
+            if widths.top > 0 || widths.right > 0 || widths.bottom > 0 || widths.left > 0 {
+                dl.items.push(DisplayItem::StrokeBorder {
+                    x,
+                    y,
+                    w,
+                    h,
+                    widths,
+                    color: apply_opacity(st.border_color, opacity),
+                });
+            }
+        }
+    }
+
+    let clipped = style
+        .map(|s| matches!(s.overflow, Overflow::Hidden | Overflow::Scroll))
+        .unwrap_or(false);
+    if clipped {
+        dl.items.push(DisplayItem::PushClip(ClipRect {
+            x: scale_px(b.content_x(), scale),
+            y: scale_px(b.content_y() - scroll_fx, scale),
+            w: scale_px(b.content_width(), scale),
+            h: scale_px(b.content_height(), scale),
+        }));
+    }
+
+    let self_scroll = b
+        .node
+        .and_then(|id| scroll_offsets.get(&id).copied())
+        .unwrap_or(0);
+    let child_scroll_y = parent_scroll_y + self_scroll;
+    let child_scroll_fx = Fx::from_int(child_scroll_y);
+
+    if visible {
+        for line in &b.lines {
+            for run in &line.runs {
+                let run_st = &styles[run.node.0];
+                if run_st.visibility == Visibility::Visible && run_st.color.a > 0 {
+                    dl.items.push(DisplayItem::DrawText {
+                        x: scale_px(run.x, scale),
+                        y: scale_px(run.y - child_scroll_fx, scale),
+                        text: run.text.clone(),
+                        font_size: if scale == Fx::ONE {
+                            run.font_size
+                        } else {
+                            run.font_size.mul_fx(scale)
+                        },
+                        color: apply_opacity(run_st.color, opacity),
+                    });
+                }
+            }
+        }
+    }
+
+    for child in &b.children {
+        emit_box(styles, child, child_scroll_y, scroll_offsets, scale, dl);
+    }
+
+    if clipped {
+        dl.items.push(DisplayItem::PopClip);
+    }
+}
+
+pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont) {
+    let full = ClipRect {
+        x: 0,
+        y: 0,
+        w: fb.width as i32,
+        h: fb.height as i32,
+    };
+    let mut clips = vec![full];
+
+    for item in &dl.items {
+        let clip = *clips.last().unwrap_or(&full);
+        match item {
+            DisplayItem::PushClip(r) => {
+                clips.push(clip.intersect(*r));
+            }
+            DisplayItem::PopClip => {
+                if clips.len() > 1 {
+                    clips.pop();
+                }
+            }
+            DisplayItem::FillRect {
+                x,
+                y,
+                w,
+                h,
+                color,
+                radius,
+            } => {
+                fb.fill_rounded_rect_clipped(*x, *y, *w, *h, *radius, *color, clip);
+            }
+            DisplayItem::StrokeBorder {
+                x,
+                y,
+                w,
+                h,
+                widths,
+                color,
+            } => {
+                fb.fill_rect_clipped(*x, *y, *w, widths.top, *color, clip);
+                fb.fill_rect_clipped(*x, *y + *h - widths.bottom, *w, widths.bottom, *color, clip);
+                fb.fill_rect_clipped(*x, *y, widths.left, *h, *color, clip);
+                fb.fill_rect_clipped(*x + *w - widths.right, *y, widths.right, *h, *color, clip);
+            }
+            DisplayItem::DrawText {
+                x,
+                y,
+                text,
+                font_size,
+                color,
+            } => {
+                let baseline_y = *y + font.ascender_px(*font_size);
+                let mut pen_x = Fx::from_int(*x);
+                for ch in text.chars() {
+                    let g = font.rasterize_char(ch, *font_size);
+                    let gx0 = pen_x.to_int_round() + g.bearing_x;
+                    let gy0 = baseline_y - g.bearing_y;
+                    for row in 0..g.height {
+                        let py = gy0 + row;
+                        if py < clip.y || py >= clip.y + clip.h {
+                            continue;
+                        }
+                        for col in 0..g.width {
+                            let px = gx0 + col;
+                            if px < clip.x || px >= clip.x + clip.w {
+                                continue;
+                            }
+                            let cov = g.alpha[(row * g.width + col) as usize];
+                            if cov > 0 {
+                                fb.blend_pixel(px, py, *color, cov);
+                            }
+                        }
+                    }
+                    pen_x += g.advance_px;
+                }
+            }
+        }
+    }
+}

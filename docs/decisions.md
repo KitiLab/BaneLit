@@ -1,0 +1,18 @@
+# BaneLit Architecture Decisions
+
+## Allowed Crates (per master prompt)
+- Windowing & pixel presentation: `winit`, `softbuffer` (or minimal platform wrapper).
+- Font parsing & shaping: `ttf-parser` (outline reading), `rustybuzz` (if needed for shaping; ASCII/Latin kerning via `ttf-parser` initially).
+- JS engine: `rquickjs` (or `quickjs_runtime` / `libquickjs-sys` behind `JsEngine` trait).
+- PNG encoding: `png` crate.
+- Any additional crate must be justified here before adding to `Cargo.toml`.
+
+## Workspace Structure
+- `crates/banelit-diag`: Diagnostic types (`file`, `line`, `col`, `reason`, `suggested_fix`).
+- `crates/banelit-core`: Host trait, record/replay, DOM tree, style invalidation, HTML/CSS parsers.
+- `crates/banelit-layout`: Fixed-point (`Fx` 26.6) layout engine (block, inline, flex, table).
+- `crates/banelit-raster`: Display list, integer glyph & shape rasterizer, sRGB framebuffer, PNG output.
+- `crates/banelit-script`: `JsEngine` trait + QuickJS backend + DOM/storage bindings.
+- `crates/banelit-shell`: Native window, event loop, text editing, clipboard, IME/a11y hooks.
+- `crates/banelit-cli`: `banelit` CLI (`render`, `run`, etc.).
+- `tools/`: Go CLI tooling (`banelit new`, `dev`, `build`, `bench`, `size`, `check`, `test`).

@@ -1,0 +1,4 @@
+body x=0 y=0 w=800 h=40
+  div x=0 y=0 w=100 h=40
+    line x=6 y=0 w=88 h=20 "hello world"
+    line x=34 y=20 w=32 h=20 "test"

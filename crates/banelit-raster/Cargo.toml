@@ -1,0 +1,12 @@
+[package]
+name = "banelit-raster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+banelit-core = { path = "../banelit-core" }
+banelit-diag = { path = "../banelit-diag" }
+banelit-layout = { path = "../banelit-layout" }
+png = "0.17"
+ttf-parser = "0.25"

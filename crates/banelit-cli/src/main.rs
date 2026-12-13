@@ -1,0 +1,456 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use banelit_core::css::{InteractionState, cascade, parse_css};
+use banelit_core::fx::Fx;
+use banelit_core::host::NativeHost;
+use banelit_core::html::parse_html;
+use banelit_layout::{FixedMeasurer, dump_layout, layout_document};
+use banelit_raster::render_html;
+use banelit_shell::{BaneLitApp, load_events, run_window};
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        if let Some(html) = read_embedded_app() {
+            let storage_path = env::current_exe()
+                .unwrap_or_else(|_| PathBuf::from("app"))
+                .with_extension("storage.tsv");
+            let app = BaneLitApp::from_html(
+                "embedded.html",
+                &html,
+                storage_path,
+                1280,
+                720,
+                Box::new(NativeHost::default()),
+            )
+            .unwrap_or_else(|d| {
+                eprintln!("{d}");
+                process::exit(1);
+            });
+            if let Err(e) = run_window(app, "BaneLit", None) {
+                eprintln!("{e}");
+                process::exit(1);
+            }
+            return;
+        }
+        usage();
+    }
+    match args[1].as_str() {
+        "layout" => cmd_layout(&args[2..]),
+        "render" => cmd_render(&args[2..]),
+        "run" => cmd_run(&args[2..]),
+        "inspect" => cmd_inspect(&args[2..]),
+        "bench-rows" => cmd_bench_rows(&args[2..]),
+        _ => usage(),
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("usage:");
+    eprintln!("  banelit layout <file.html> [width] [height]");
+    eprintln!("  banelit render <file.html> -o <out.png> [--width W] [--height H]");
+    eprintln!(
+        "  banelit run <app.html> [--record <trace>] [--replay <trace>] [--headless] [-o <out.png>]"
+    );
+    eprintln!("  banelit inspect <file.html>");
+    eprintln!("  banelit bench-rows [N]");
+    process::exit(2);
+}
+
+fn cmd_layout(args: &[String]) {
+    if args.is_empty() {
+        usage();
+    }
+    let path = &args[0];
+    let w: i32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(800);
+    let h: i32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(600);
+
+    let src = fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("error reading {path}: {e}");
+        process::exit(1);
+    });
+
+    let doc = parse_html(path, &src).unwrap_or_else(|d| {
+        eprintln!("{d}");
+        process::exit(1);
+    });
+
+    let mut sheets = Vec::new();
+    for sb in &doc.styles {
+        sheets.push(parse_css(path, &sb.css, sb.start_line).unwrap_or_else(|d| {
+            eprintln!("{d}");
+            process::exit(1);
+        }));
+    }
+
+    let styles = cascade(&doc, &sheets, &InteractionState::default());
+    let measurer = FixedMeasurer;
+    if let Some(root) = layout_document(&doc, &styles, Fx::from_int(w), Fx::from_int(h), &measurer)
+    {
+        print!("{}", dump_layout(&root));
+    }
+}
+
+fn cmd_render(args: &[String]) {
+    let mut input: Option<&str> = None;
+    let mut output: Option<&str> = None;
+    let mut width: u32 = 800;
+    let mut height: u32 = 600;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" => {
+                i += 1;
+                output = args.get(i).map(String::as_str);
+            }
+            "--width" => {
+                i += 1;
+                width = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(800);
+            }
+            "--height" => {
+                i += 1;
+                height = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(600);
+            }
+            s if !s.starts_with('-') && input.is_none() => input = Some(s),
+            _ => usage(),
+        }
+        i += 1;
+    }
+
+    let (Some(in_path), Some(out_path)) = (input, output) else {
+        usage();
+    };
+    let src = fs::read_to_string(in_path).unwrap_or_else(|e| {
+        eprintln!("error reading {in_path}: {e}");
+        process::exit(1);
+    });
+
+    let fb = render_html(in_path, &src, width, height).unwrap_or_else(|d| {
+        eprintln!("{d}");
+        process::exit(1);
+    });
+    fb.write_png(Path::new(out_path)).unwrap_or_else(|e| {
+        eprintln!("error writing {out_path}: {e}");
+        process::exit(1);
+    });
+}
+
+fn cmd_run(args: &[String]) {
+    let mut input: Option<&str> = None;
+    let mut record: Option<PathBuf> = None;
+    let mut replay: Option<PathBuf> = None;
+    let mut headless = false;
+    let mut out_png: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--record" => {
+                i += 1;
+                record = args.get(i).map(PathBuf::from);
+            }
+            "--replay" => {
+                i += 1;
+                replay = args.get(i).map(PathBuf::from);
+            }
+            "--headless" => headless = true,
+            "-o" => {
+                i += 1;
+                out_png = args.get(i).map(PathBuf::from);
+            }
+            s if !s.starts_with('-') && input.is_none() => input = Some(s),
+            _ => usage(),
+        }
+        i += 1;
+    }
+
+    let Some(in_path) = input else {
+        usage();
+    };
+    let src = fs::read_to_string(in_path).unwrap_or_else(|e| {
+        eprintln!("error reading {in_path}: {e}");
+        process::exit(1);
+    });
+    let storage_path = Path::new(in_path).with_extension("storage.tsv");
+    let mut app = BaneLitApp::from_html(
+        in_path,
+        &src,
+        storage_path,
+        1280,
+        720,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap_or_else(|d| {
+        eprintln!("{d}");
+        process::exit(1);
+    });
+
+    if let Some(rp) = replay {
+        let events = load_events(&rp).unwrap_or_else(|e| {
+            eprintln!("error reading replay {rp:?}: {e}");
+            process::exit(1);
+        });
+        for ev in events {
+            app.handle_event(ev);
+        }
+        app.render_if_needed();
+    }
+
+    if headless {
+        if let Some(out) = out_png {
+            app.fb.write_png(&out).unwrap_or_else(|e| {
+                eprintln!("error writing {out:?}: {e}");
+                process::exit(1);
+            });
+        }
+        return;
+    }
+
+    if let Err(e) = run_window(app, "BaneLit", record) {
+        eprintln!("{e}");
+        process::exit(1);
+    }
+}
+
+fn read_embedded_app() -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let exe = env::current_exe().ok()?;
+    let mut f = fs::File::open(exe).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    if file_len < 16 {
+        return None;
+    }
+    f.seek(SeekFrom::End(-16)).ok()?;
+    let mut footer = [0u8; 16];
+    f.read_exact(&mut footer).ok()?;
+    if &footer[8..] != b"BANELIT!" {
+        return None;
+    }
+    let len = u64::from_le_bytes(footer[..8].try_into().ok()?);
+    if len + 16 > file_len {
+        return None;
+    }
+    f.seek(SeekFrom::End(-(16 + len as i64))).ok()?;
+    let mut buf = vec![0u8; len as usize];
+    f.read_exact(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
+fn cmd_inspect(args: &[String]) {
+    let Some(path) = args.first() else {
+        usage();
+    };
+    let src = fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("error reading {path}: {e}");
+        process::exit(1);
+    });
+    let doc = parse_html(path, &src).unwrap_or_else(|d| {
+        eprintln!("{d}");
+        process::exit(1);
+    });
+    let mut sheets = Vec::new();
+    for sb in &doc.styles {
+        sheets.push(parse_css(path, &sb.css, sb.start_line).unwrap_or_else(|d| {
+            eprintln!("{d}");
+            process::exit(1);
+        }));
+    }
+    let styles = cascade(&doc, &sheets, &InteractionState::default());
+    println!("=== LAYOUT ===");
+    if let Some(root) = layout_document(
+        &doc,
+        &styles,
+        Fx::from_int(1280),
+        Fx::from_int(720),
+        &FixedMeasurer,
+    ) {
+        print!("{}", dump_layout(&root));
+    }
+    println!("=== ACCESSIBILITY ===");
+    if let Some(a11y) = banelit_core::a11y::build_a11y_tree(&doc) {
+        print_a11y(&a11y, 0);
+    }
+}
+
+fn print_a11y(n: &banelit_core::a11y::A11yNode, depth: usize) {
+    let indent = "  ".repeat(depth);
+    println!(
+        "{indent}role={} label={:?} disabled={}",
+        n.role, n.label, n.disabled
+    );
+    for c in &n.children {
+        print_a11y(c, depth + 1);
+    }
+}
+
+fn count_boxes(b: &banelit_layout::LayoutBox) -> usize {
+    1 + b.children.iter().map(count_boxes).sum::<usize>()
+}
+
+fn cmd_bench_rows(args: &[String]) {
+    let total: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(10_000);
+    let row_h = Fx::from_int(24);
+    let vp_h = Fx::from_int(720);
+    let mut font = banelit_raster::EmbeddedFont::new();
+    let mut fb = banelit_raster::Framebuffer::new(1280, 720);
+
+    #[derive(Default, Clone, Copy)]
+    struct StageTimes {
+        parse_us: u128,
+        cascade_us: u128,
+        layout_us: u128,
+        dl_us: u128,
+        raster_us: u128,
+        total_us: u128,
+        dom_nodes: usize,
+        boxes: usize,
+        painted_rows: usize,
+    }
+
+    let t_first = std::time::Instant::now();
+    let range0 = banelit_layout::visible_range(Fx::ZERO, vp_h, row_h, total);
+    let mut html = String::from(
+        "<!DOCTYPE html><html><head><style>.row { height: 24px; padding: 2px; border: 1px solid #eee; }</style></head><body>",
+    );
+    for idx in range0.clone() {
+        html.push_str(&format!(
+            "<div id=\"r-{idx}\" class=\"row\">Row {idx}</div>"
+        ));
+    }
+    html.push_str("</body></html>");
+
+    let t0 = std::time::Instant::now();
+    let mut doc = parse_html("bench.html", &html).unwrap();
+    let sheet = parse_css("bench.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+    let first_parse_us = t0.elapsed().as_micros();
+
+    let row_ids: Vec<_> = range0
+        .clone()
+        .map(|idx| doc.get_element_by_id(&format!("r-{idx}")).unwrap())
+        .collect();
+    let mut last_indices: Vec<usize> = range0.clone().collect();
+
+    let t1 = std::time::Instant::now();
+    let mut styles = cascade(
+        &doc,
+        std::slice::from_ref(&sheet),
+        &InteractionState::default(),
+    );
+    doc.clear_all_dirty();
+    let first_cascade_us = t1.elapsed().as_micros();
+
+    let t2 = std::time::Instant::now();
+    let root0 = layout_document(&doc, &styles, Fx::from_int(1280), vp_h, &font).unwrap();
+    let first_layout_us = t2.elapsed().as_micros();
+
+    let t3 = std::time::Instant::now();
+    let dl0 = banelit_raster::build_display_list(&styles, &root0);
+    let first_dl_us = t3.elapsed().as_micros();
+
+    let t4 = std::time::Instant::now();
+    fb.clear(banelit_core::fx::Color::WHITE);
+    banelit_raster::rasterize(&dl0, &mut fb, &mut font);
+    let first_raster_us = t4.elapsed().as_micros();
+
+    let first = StageTimes {
+        parse_us: first_parse_us,
+        cascade_us: first_cascade_us,
+        layout_us: first_layout_us,
+        dl_us: first_dl_us,
+        raster_us: first_raster_us,
+        total_us: t_first.elapsed().as_micros(),
+        dom_nodes: doc.nodes.len(),
+        boxes: count_boxes(&root0),
+        painted_rows: row_ids.len(),
+    };
+
+    let mut samples = Vec::with_capacity(99);
+    for frame in 1..=99 {
+        let t_total = std::time::Instant::now();
+        let scroll_y = Fx::from_int((frame * 120) % ((total as i32 * 24) - 720).max(1));
+        let range = banelit_layout::visible_range(scroll_y, vp_h, row_h, total);
+
+        let t0 = std::time::Instant::now();
+        for (slot, idx) in range.clone().enumerate() {
+            if slot < row_ids.len() && last_indices[slot] != idx {
+                doc.set_text_content(row_ids[slot], &format!("Row {idx}"));
+                last_indices[slot] = idx;
+            }
+        }
+        let dom_update_us = t0.elapsed().as_micros();
+
+        let t1 = std::time::Instant::now();
+        banelit_core::css::restyle_dirty(
+            &doc,
+            std::slice::from_ref(&sheet),
+            &InteractionState::default(),
+            &mut styles,
+        );
+        doc.clear_all_dirty();
+        let cascade_us = t1.elapsed().as_micros();
+
+        let t2 = std::time::Instant::now();
+        let root = layout_document(&doc, &styles, Fx::from_int(1280), vp_h, &font).unwrap();
+        let layout_us = t2.elapsed().as_micros();
+
+        let t3 = std::time::Instant::now();
+        let dl = banelit_raster::build_display_list(&styles, &root);
+        let dl_us = t3.elapsed().as_micros();
+
+        let t4 = std::time::Instant::now();
+        fb.clear(banelit_core::fx::Color::WHITE);
+        banelit_raster::rasterize(&dl, &mut fb, &mut font);
+        let raster_us = t4.elapsed().as_micros();
+
+        samples.push(StageTimes {
+            parse_us: dom_update_us,
+            cascade_us,
+            layout_us,
+            dl_us,
+            raster_us,
+            total_us: t_total.elapsed().as_micros(),
+            dom_nodes: doc.nodes.len(),
+            boxes: count_boxes(&root),
+            painted_rows: range.len(),
+        });
+    }
+    println!(
+        "bench-rows ({total} total rows): dom_nodes={} laid_out_boxes={} painted_rows={}",
+        first.dom_nodes, first.boxes, first.painted_rows
+    );
+    println!(
+        "first_load: total={:.2}ms (parse={:.2}ms cascade={:.2}ms layout={:.2}ms dl={:.2}ms raster={:.2}ms)",
+        first.total_us as f64 / 1000.0,
+        first.parse_us as f64 / 1000.0,
+        first.cascade_us as f64 / 1000.0,
+        first.layout_us as f64 / 1000.0,
+        first.dl_us as f64 / 1000.0,
+        first.raster_us as f64 / 1000.0,
+    );
+
+    samples.sort_by_key(|s| s.total_us);
+    let p50 = samples[samples.len() / 2];
+    let p99 = samples[(samples.len() * 99) / 100 - 1];
+    println!(
+        "scroll_p50: total={:.2}ms (dom_update={:.2}ms restyle={:.2}ms layout={:.2}ms dl={:.2}ms raster={:.2}ms)",
+        p50.total_us as f64 / 1000.0,
+        p50.parse_us as f64 / 1000.0,
+        p50.cascade_us as f64 / 1000.0,
+        p50.layout_us as f64 / 1000.0,
+        p50.dl_us as f64 / 1000.0,
+        p50.raster_us as f64 / 1000.0,
+    );
+    println!(
+        "scroll_p99: total={:.2}ms (dom_update={:.2}ms restyle={:.2}ms layout={:.2}ms dl={:.2}ms raster={:.2}ms) [target < 16.7 ms]",
+        p99.total_us as f64 / 1000.0,
+        p99.parse_us as f64 / 1000.0,
+        p99.cascade_us as f64 / 1000.0,
+        p99.layout_us as f64 / 1000.0,
+        p99.dl_us as f64 / 1000.0,
+        p99.raster_us as f64 / 1000.0,
+    );
+}

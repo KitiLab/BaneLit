@@ -1,0 +1,133 @@
+<div align="center">
+
+# BaneLit
+
+**肥大化したアプリの天敵。**
+
+[![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org/)
+[![Go](https://img.shields.io/badge/go-1.27%2B-00ADD8.svg)](https://go.dev/)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![Status](https://img.shields.io/badge/status-early%20stage-yellow.svg)](docs/audit.md)
+
+[English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md) | [हिन्दी](README.hi.md)
+
+> *注：このドキュメントは機械翻訳されています。正確な内容は [English](README.md) を参照してください。*
+
+<br>
+
+![BaneLit Notes App](docs/assets/notes_screenshot.png)
+
+</div>
+
+---
+
+## BaneLit の特徴
+
+- **1つの小さな実行ファイル（~1.61 MB）**：HTML/CSS/JS アプリを単一のネイティブバイナリに埋め込みます。
+- **決定論的レンダリング**：26.6 固定小数点レイアウト（`Fx`）、整数のみの Rust sRGB ラスタライザ、組み込みオープンフォント（`JetBrainsMono-Regular.ttf`）。
+- **記録と再生**：すべての外部入力は単一の `Host` トレイトを通過します。
+- **厳格なサブセット**：非対応の HTML/CSS は診断情報付きで拒否されます。
+
+> **現在の状況（正直な報告）**：BaneLit は**初期段階**です。ベンチマークは **1台の Intel Mac**（`Core i5-10210U`、macOS 26.7.3）で計測しました。IME は**部分的**（自動ピクセルテストなし）、RTL/双方向テキストは**未実装**（インターフェースのみ予約）、**Linux/Windows 間のピクセル同一性は CI 通過まで未検証**です。詳細は [docs/audit.md](docs/audit.md) を参照してください。
+
+---
+
+## クイックスタート
+
+```sh
+git clone https://github.com/KitiLab/BaneLit.git
+cd BaneLit
+
+# Verify tests and lint
+cargo test
+(cd tools && go test ./...)
+
+# Run the Notes reference app
+cargo run --release -p banelit-cli -- run apps/notes/index.html
+
+# Build a standalone single-file executable
+go run -C tools ./cmd/banelit build apps/notes/index.html -o notes-app
+./notes-app
+```
+
+---
+
+## サンプルアプリ
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<title>Counter</title>
+<style>
+.card {
+  width: 360px;
+  margin: 40px auto;
+  padding: 20px;
+  background-color: #f4f6f8;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+}
+.btn {
+  padding: 8px 14px;
+  background-color: #2b6cb0;
+  color: white;
+  border-radius: 6px;
+}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h2 id="count">Count: 0</h2>
+    <button id="inc" class="btn">Increment</button>
+  </div>
+<script>
+let n = 0;
+document.getElementById("inc").addEventListener("click", () => {
+  n++;
+  document.getElementById("count").textContent = "Count: " + n;
+});
+</script>
+</body>
+</html>
+```
+
+---
+
+## アーキテクチャ
+
+```mermaid
+flowchart LR
+  HTML["HTML/CSS/JS App"] --> Core["banelit-core (DOM, Strict Parsers, Cascade, Host)"]
+  Core --> Script["banelit-script (JsEngine + QuickJS)"]
+  Core --> Layout["banelit-layout (26.6 Fixed-Point: Block, Inline, Flex, Table)"]
+  Layout --> Raster["banelit-raster (Display List, Integer Glyph/Shape Rasterizer, sRGB FB)"]
+  Raster --> Shell["banelit-shell (winit + softbuffer, Scroll, Editor, IME, Replay)"]
+  Shell --> Core
+```
+
+---
+
+## ベンチマーク（Notes アプリ、macOS）
+
+- **環境**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz、macOS 26.7.3（`x86_64`）、`1280x720` `.app` バンドル。
+- **方法**：Release ビルド、交互順序で 10 回実行、外部 `Popen` から `NOTES_VISIBLE` までを計測、`footprint` は全子プロセスを含む（[bench/REPORT.md](bench/REPORT.md)）。
+
+| 指標 | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **.app バンドルサイズ** | **1.61 MB** | 4.01 MB | 248.74 MB |
+| **初回起動（1回目）** | **523.77 ms** | 1199.88 ms | 1396.31 ms |
+| **反復起動（2–10回目 中央値）** | **283.53 ms** `[272.94..381.65]` | 734.26 ms `[725.29..1137.45]` | 730.00 ms `[697.02..1041.58]` |
+| **メモリ（全プロセス）** | **25.0 MB** `[24.0..29.0]` | 59.4 MB `[53.1..66.4]` | 96.0 MB `[96.0..96.0]` |
+| **アイドル CPU（5秒安定）** | **0.00%** `[0.00..15.80]` | 0.50% `[0.20..1.60]` | 0.40% `[0.00..2.20]` |
+
+![Bundle Size](bench/charts/size.svg)
+![Cold Start](bench/charts/cold_start.svg)
+![Memory Footprint](bench/charts/footprint.svg)
+![Idle CPU](bench/charts/idle_cpu.svg)
+
+---
+
+## 貢献・ライセンス
+
+[CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。[MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のデュアルライセンスです。

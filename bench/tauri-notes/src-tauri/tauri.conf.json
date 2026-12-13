@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TauriNotes",
+  "version": "0.1.0",
+  "identifier": "com.banelit.taurinotes",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Tauri Notes",
+        "width": 1280,
+        "height": 720
+      }
+    ]
+  }
+}

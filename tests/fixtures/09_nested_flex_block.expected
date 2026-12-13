@@ -1,0 +1,6 @@
+body x=0 y=0 w=800 h=300
+  div x=0 y=0 w=800 h=300
+    div x=0 y=0 w=200 h=300
+    div x=200 y=0 w=600 h=300
+      p x=210 y=10 w=580 h=20
+        line x=210 y=10 w=40 h=20 "hello"

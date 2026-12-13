@@ -1,0 +1,44 @@
+# BaneLit HTML & CSS Subset Spec
+
+Unsupported elements, attributes, selectors, properties, or values are rejected at parse time with a diagnostic (`file`, `line`, `col`, `reason`, `suggested_fix`). Never panic on bad input.
+
+## HTML Subset
+- Document: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<body>`.
+- Block/Container: `<div>`, `<section>`, `<header>`, `<footer >`, `<main>`, `<nav>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`.
+- Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`.
+- Interactive/Controls: `<button>`, `<input>` (`type="text"`), `<textarea>`, `<dialog>`.
+- Data/M5: `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
+- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `value`, `placeholder`, `disabled`, `open`, `role`, `aria-label`, `data-*`.
+- Entities: `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`.
+
+## CSS Subset
+### Selectors
+- Universal: `*`
+- Type: `div`, `p`, `span`, etc.
+- Class: `.name`
+- ID: `#name`
+- Descendant: `A B`, Child: `A > B`
+- Pseudo-classes: `:hover`, `:focus`, `:active`, `:disabled`
+- Grouping: `A, B`
+
+### Cascade & Specificity
+- Specificity `(id, class+pseudo, type)`, source order tiebreak.
+- Inherited properties: `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `visibility`.
+
+### Units & Values
+- Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `%` (where specified), `0`.
+- Colors: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)`, `rgba(r,g,b,a)`, named (`black`, `white`, `red`, `green`, `blue`, `gray`, `transparent`).
+- Keywords: `auto`, `none`, `inherit`.
+
+### Properties
+- Box model: `display` (`block`, `inline`, `flex`, `none`, `table`, `table-row`, `table-cell`), `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin` (`-top/right/bottom/left`), `padding` (`-top/right/bottom/left`), `border` (`-width`, `-color`, `-style`: `solid` | `none`), `box-sizing` (`border-box` | `content-box`).
+- Flex: `flex-direction` (`row` | `column`), `justify-content` (`flex-start` | `center` | `flex-end` | `space-between`), `align-items` (`stretch` | `flex-start` | `center` | `flex-end`), `flex-grow`, `flex-shrink`, `flex-basis`, `gap`.
+- Positioning & Overflow: `overflow` (`visible` | `hidden` | `scroll`), `visibility` (`visible` | `hidden`).
+- Visual: `background-color`, `color`, `opacity` (0..1 -> 0..255), `border-radius` (single px).
+- Typography: `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`).
+
+## JavaScript Host API (M3)
+- `document.getElementById(id)`, `document.querySelector(sel)`, `document.createElement(tag)`
+- `el.textContent`, `el.value`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.setAttribute(k, v)`, `el.getAttribute(k)`, `el.appendChild(c)`, `el.removeChild(c)`, `el.addEventListener(type, fn)`
+- `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)
+- `console.log(...)`

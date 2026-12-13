@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/banelit-diag",
+    "crates/banelit-core",
+    "crates/banelit-layout",
+    "crates/banelit-raster",
+    "crates/banelit-script",
+    "crates/banelit-shell",
+    "crates/banelit-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

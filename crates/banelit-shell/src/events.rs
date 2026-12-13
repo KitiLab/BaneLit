@@ -1,0 +1,127 @@
+use std::fs;
+use std::io;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialKey {
+    Backspace,
+    Delete,
+    Enter,
+    Left,
+    Right,
+    Home,
+    End,
+    Copy,
+    Cut,
+    Paste,
+    Undo,
+    Redo,
+    SelectAll,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiEvent {
+    Click { x: i32, y: i32 },
+    MouseMove { x: i32, y: i32 },
+    Scroll { dy: i32 },
+    KeyChar { ch: char },
+    KeySpecial { key: SpecialKey, shift: bool },
+    ImePreedit { text: String },
+    ImeCommit { text: String },
+    Resize { w: u32, h: u32 },
+    SetScaleFactor { raw_fx: i32 },
+}
+
+pub fn save_events(path: &Path, events: &[UiEvent]) -> io::Result<()> {
+    let mut out = String::new();
+    for ev in events {
+        match ev {
+            UiEvent::Click { x, y } => out.push_str(&format!("click {x} {y}\n")),
+            UiEvent::MouseMove { x, y } => out.push_str(&format!("move {x} {y}\n")),
+            UiEvent::Scroll { dy } => out.push_str(&format!("scroll {dy}\n")),
+            UiEvent::KeyChar { ch } => out.push_str(&format!("char {}\n", *ch as u32)),
+            UiEvent::KeySpecial { key, shift } => out.push_str(&format!("key {key:?} {shift}\n")),
+            UiEvent::ImePreedit { text } => out.push_str(&format!("ime_preedit {text}\n")),
+            UiEvent::ImeCommit { text } => out.push_str(&format!("ime_commit {text}\n")),
+            UiEvent::Resize { w, h } => out.push_str(&format!("resize {w} {h}\n")),
+            UiEvent::SetScaleFactor { raw_fx } => out.push_str(&format!("scale {raw_fx}\n")),
+        }
+    }
+    fs::write(path, out)
+}
+
+pub fn load_events(path: &Path) -> io::Result<Vec<UiEvent>> {
+    let text = fs::read_to_string(path)?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        match p.as_slice() {
+            ["click", x, y] => {
+                if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                    out.push(UiEvent::Click { x, y });
+                }
+            }
+            ["move", x, y] => {
+                if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                    out.push(UiEvent::MouseMove { x, y });
+                }
+            }
+            ["scroll", dy] => {
+                if let Ok(dy) = dy.parse() {
+                    out.push(UiEvent::Scroll { dy });
+                }
+            }
+            ["char", code] => {
+                if let Ok(c) = code.parse::<u32>()
+                    && let Some(ch) = char::from_u32(c)
+                {
+                    out.push(UiEvent::KeyChar { ch });
+                }
+            }
+            ["key", k, sh] => {
+                let shift = *sh == "true";
+                let key = match *k {
+                    "Backspace" => Some(SpecialKey::Backspace),
+                    "Delete" => Some(SpecialKey::Delete),
+                    "Enter" => Some(SpecialKey::Enter),
+                    "Left" => Some(SpecialKey::Left),
+                    "Right" => Some(SpecialKey::Right),
+                    "Home" => Some(SpecialKey::Home),
+                    "End" => Some(SpecialKey::End),
+                    "Copy" => Some(SpecialKey::Copy),
+                    "Cut" => Some(SpecialKey::Cut),
+                    "Paste" => Some(SpecialKey::Paste),
+                    "Undo" => Some(SpecialKey::Undo),
+                    "Redo" => Some(SpecialKey::Redo),
+                    "SelectAll" => Some(SpecialKey::SelectAll),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    out.push(UiEvent::KeySpecial { key, shift });
+                }
+            }
+            ["resize", w, h] => {
+                if let (Ok(w), Ok(h)) = (w.parse(), h.parse()) {
+                    out.push(UiEvent::Resize { w, h });
+                }
+            }
+            ["scale", raw_fx] => {
+                if let Ok(raw_fx) = raw_fx.parse() {
+                    out.push(UiEvent::SetScaleFactor { raw_fx });
+                }
+            }
+            _ if line.starts_with("ime_preedit ") => {
+                out.push(UiEvent::ImePreedit {
+                    text: line["ime_preedit ".len()..].to_string(),
+                });
+            }
+            _ if line.starts_with("ime_commit ") => {
+                out.push(UiEvent::ImeCommit {
+                    text: line["ime_commit ".len()..].to_string(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}

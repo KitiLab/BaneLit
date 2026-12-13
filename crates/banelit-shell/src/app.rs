@@ -1,0 +1,755 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use banelit_core::css::{
+    ComputedStyle, InteractionState, Overflow, Stylesheet, parse_css, restyle_dirty,
+};
+use banelit_core::dom::{DirtyFlags, NodeId, NodeKind};
+use banelit_core::fx::{Color, Fx};
+use banelit_core::host::Host;
+use banelit_core::html::parse_html;
+use banelit_diag::Result;
+use banelit_layout::{LayoutBox, layout_document};
+use banelit_raster::{
+    DisplayItem, EmbeddedFont, Framebuffer, build_display_list_scaled, rasterize,
+};
+use banelit_script::{JsEngine, QuickJsEngine, ScriptState};
+
+use crate::editor::{TextEditor, system_clipboard_get, system_clipboard_set};
+use crate::events::{SpecialKey, UiEvent};
+
+pub struct BaneLitApp {
+    pub state: ScriptState,
+    pub js: Box<dyn JsEngine>,
+    pub sheets: Vec<Stylesheet>,
+    pub styles: Vec<ComputedStyle>,
+    pub interaction: InteractionState,
+    pub layout: Option<LayoutBox>,
+    pub font: EmbeddedFont,
+    pub fb: Framebuffer,
+    pub scroll_y: i32,
+    pub last_cursor: (i32, i32),
+    pub editors: BTreeMap<NodeId, TextEditor>,
+    pub clipboard: String,
+    pub ime_preedit: String,
+    pub scale_factor: Fx,
+    pub permissions: banelit_core::permissions::PermissionPolicy,
+    pub recorded_events: Vec<UiEvent>,
+    dirty_layout: bool,
+    dirty_paint: bool,
+}
+
+impl BaneLitApp {
+    pub fn from_html(
+        file: &str,
+        html: &str,
+        storage_path: PathBuf,
+        width: u32,
+        height: u32,
+        host: Box<dyn Host>,
+    ) -> Result<Self> {
+        let bench = std::env::var_os("BANELIT_BENCH_STARTUP").is_some();
+        let t_all = std::time::Instant::now();
+        let t0 = std::time::Instant::now();
+        let doc = parse_html(file, html)?;
+        let mut sheets = Vec::new();
+        for sb in &doc.styles {
+            sheets.push(parse_css(file, &sb.css, sb.start_line)?);
+        }
+        let parse_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        let scripts = doc.scripts.clone();
+        let t1 = std::time::Instant::now();
+        let mut state = ScriptState::new(doc, host, storage_path);
+        let mut js = QuickJsEngine::new().map_err(|e| {
+            banelit_diag::Diagnostic::new(file, 1, 1, e, "check QuickJS initialization")
+        })?;
+        for script in &scripts {
+            js.eval(script, &mut state).map_err(|e| {
+                banelit_diag::Diagnostic::new(file, 1, 1, e, "fix JavaScript syntax/runtime error")
+            })?;
+        }
+        let js_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+        let t2 = std::time::Instant::now();
+        let styles = banelit_core::css::cascade(&state.doc, &sheets, &InteractionState::default());
+        state.doc.clear_all_dirty();
+        let cascade_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+        let mut app = Self {
+            state,
+            js: Box::new(js),
+            sheets,
+            styles,
+            interaction: InteractionState::default(),
+            layout: None,
+            font: EmbeddedFont::new(),
+            fb: Framebuffer::new(width, height),
+            scroll_y: 0,
+            last_cursor: (0, 0),
+            editors: BTreeMap::new(),
+            clipboard: String::new(),
+            ime_preedit: String::new(),
+            scale_factor: Fx::ONE,
+            permissions: banelit_core::permissions::PermissionPolicy::standard_app(),
+            recorded_events: Vec::new(),
+            dirty_layout: true,
+            dirty_paint: true,
+        };
+        let t3 = std::time::Instant::now();
+        app.relayout_if_needed();
+        let layout_ms = t3.elapsed().as_secs_f64() * 1000.0;
+        if bench {
+            eprintln!(
+                "from_html_ms={:.2} (parse={:.2} js={:.2} cascade={:.2} layout={:.2})",
+                t_all.elapsed().as_secs_f64() * 1000.0,
+                parse_ms,
+                js_ms,
+                cascade_ms,
+                layout_ms
+            );
+        }
+        Ok(app)
+    }
+
+    pub fn relayout_if_needed(&mut self) {
+        let any_dirty_style = self.state.doc.nodes.iter().any(|n| n.dirty.style);
+        if any_dirty_style || self.styles.len() != self.state.doc.nodes.len() {
+            restyle_dirty(
+                &self.state.doc,
+                &self.sheets,
+                &self.interaction,
+                &mut self.styles,
+            );
+            self.dirty_layout = true;
+        }
+        if self.dirty_layout || self.state.doc.nodes.iter().any(|n| n.dirty.layout) {
+            let log_w = Fx::from_int(self.fb.width as i32).div_fx(self.scale_factor);
+            let log_h = Fx::from_int(self.fb.height as i32).div_fx(self.scale_factor);
+            self.layout = layout_document(&self.state.doc, &self.styles, log_w, log_h, &self.font);
+            self.state.doc.clear_all_dirty();
+            self.dirty_layout = false;
+            self.dirty_paint = true;
+            self.clamp_scroll();
+        }
+    }
+
+    fn clamp_scroll(&mut self) {
+        let content_h = self
+            .layout
+            .as_ref()
+            .map(|b| b.height.to_int_round())
+            .unwrap_or(0);
+        let log_h = Fx::from_int(self.fb.height as i32)
+            .div_fx(self.scale_factor)
+            .to_int_round();
+        let max_scroll = (content_h - log_h).max(0);
+        self.scroll_y = self.scroll_y.clamp(0, max_scroll);
+    }
+
+    pub fn render_if_needed(&mut self) -> bool {
+        self.relayout_if_needed();
+        if !self.dirty_paint {
+            return false;
+        }
+        self.fb.clear(Color::WHITE);
+        if let Some(root) = self.layout.take() {
+            let paint_scrolls = self.paint_scroll_map();
+            let mut dl =
+                build_display_list_scaled(&self.styles, &root, &paint_scrolls, self.scale_factor);
+            // Apply viewport scroll offset (scaled to physical pixels)
+            if self.scroll_y != 0 {
+                let phys_sy = Fx::from_int(self.scroll_y)
+                    .mul_fx(self.scale_factor)
+                    .to_int_round();
+                for item in &mut dl.items {
+                    match item {
+                        DisplayItem::FillRect { y, .. }
+                        | DisplayItem::StrokeBorder { y, .. }
+                        | DisplayItem::DrawText { y, .. } => *y -= phys_sy,
+                        DisplayItem::PushClip(c) => c.y -= phys_sy,
+                        DisplayItem::PopClip => {}
+                    }
+                }
+            }
+            rasterize(&dl, &mut self.fb, &mut self.font);
+            self.paint_inputs(&root, self.scroll_y, &paint_scrolls);
+            self.paint_scrollbars(&root, self.scroll_y, &paint_scrolls);
+            self.layout = Some(root);
+        }
+        self.dirty_paint = false;
+        true
+    }
+
+    fn paint_scroll_map(&self) -> BTreeMap<NodeId, i32> {
+        let mut out = BTreeMap::new();
+        for (&nid, &sy) in &self.state.scroll_offsets {
+            if let Some(vh) = self.state.doc.get_attribute(nid, "data-virtual-height")
+                && vh.parse::<i32>().is_ok()
+            {
+                let row_h = self
+                    .state
+                    .doc
+                    .get_attribute(nid, "data-row-height")
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .unwrap_or(32)
+                    .max(1);
+                out.insert(nid, sy % row_h);
+            } else {
+                out.insert(nid, sy);
+            }
+        }
+        out
+    }
+
+    fn paint_scrollbars(
+        &mut self,
+        b: &LayoutBox,
+        acc_scroll_y: i32,
+        paint_scrolls: &BTreeMap<NodeId, i32>,
+    ) {
+        if let Some(nid) = b.node
+            && self.styles.get(nid.0).map(|s| s.overflow) == Some(Overflow::Scroll)
+        {
+            let view_h = b.content_height().to_int_round();
+            let virtual_h = self
+                .state
+                .doc
+                .get_attribute(nid, "data-virtual-height")
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0);
+            let child_bottom = b
+                .children
+                .iter()
+                .map(|c| (c.y + c.height + c.margin.bottom - b.content_y()).to_int_round())
+                .max()
+                .unwrap_or(0);
+            let total_h = child_bottom.max(virtual_h);
+            let max_scroll = (total_h - view_h).max(0);
+            if max_scroll > 0 && view_h > 0 {
+                let scale = self.scale_factor;
+                let track_x = (b.content_x() + b.content_width() - Fx::from_int(7))
+                    .mul_fx(scale)
+                    .to_int_round();
+                let track_y = (b.content_y() - Fx::from_int(acc_scroll_y))
+                    .mul_fx(scale)
+                    .to_int_round();
+                let track_w = Fx::from_int(5).mul_fx(scale).to_int_round().max(2);
+                let track_h = b.content_height().mul_fx(scale).to_int_round().max(1);
+                let thumb_h = ((track_h as i64 * view_h as i64) / total_h.max(1) as i64)
+                    .max(16)
+                    .min(track_h as i64) as i32;
+                let cur_scroll = self.state.scroll_offsets.get(&nid).copied().unwrap_or(0);
+                let thumb_y = track_y
+                    + ((track_h - thumb_h) as i64 * cur_scroll as i64 / max_scroll.max(1) as i64)
+                        as i32;
+                let clip = banelit_raster::ClipRect {
+                    x: 0,
+                    y: 0,
+                    w: self.fb.width as i32,
+                    h: self.fb.height as i32,
+                };
+                self.fb.fill_rect_clipped(
+                    track_x,
+                    track_y,
+                    track_w,
+                    track_h,
+                    Color::rgba(0, 0, 0, 20),
+                    clip,
+                );
+                self.fb.fill_rounded_rect_clipped(
+                    track_x,
+                    thumb_y,
+                    track_w,
+                    thumb_h,
+                    2,
+                    Color::rgba(100, 116, 139, 180),
+                    clip,
+                );
+            }
+        }
+        let child_scroll = acc_scroll_y
+            + b.node
+                .and_then(|id| paint_scrolls.get(&id).copied())
+                .unwrap_or(0);
+        for c in &b.children {
+            self.paint_scrollbars(c, child_scroll, paint_scrolls);
+        }
+    }
+
+    fn paint_inputs(
+        &mut self,
+        b: &LayoutBox,
+        acc_scroll_y: i32,
+        paint_scrolls: &BTreeMap<NodeId, i32>,
+    ) {
+        if let Some(nid) = b.node
+            && let NodeKind::Element(el) = &self.state.doc.node(nid).kind
+            && (el.tag == "input" || el.tag == "textarea")
+        {
+            let val = self
+                .editors
+                .get(&nid)
+                .map(|e| e.text.clone())
+                .or_else(|| {
+                    self.state
+                        .doc
+                        .get_attribute(nid, "value")
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let ph = self
+                .state
+                .doc
+                .get_attribute(nid, "placeholder")
+                .unwrap_or("");
+            let is_placeholder = val.is_empty() && !ph.is_empty();
+            let display_str = if is_placeholder { ph } else { val.as_str() };
+            let st = &self.styles[nid.0];
+            let scale = self.scale_factor;
+            let fs = st.font_size.mul_fx(scale);
+            let cx = b.content_x().mul_fx(scale).to_int_round();
+            let cy = (b.content_y() - Fx::from_int(acc_scroll_y))
+                .mul_fx(scale)
+                .to_int_round();
+            let cw = b.content_width().mul_fx(scale).to_int_round().max(1);
+            let ch_box = b.content_height().mul_fx(scale).to_int_round().max(1);
+            let clip = banelit_raster::ClipRect {
+                x: cx.max(0),
+                y: cy.max(0),
+                w: cw,
+                h: ch_box,
+            };
+            let lh = fs.mul_int(5).div_int(4).to_int_round().max(1);
+            let asc = self.font.ascender_px(fs);
+            let color = if is_placeholder {
+                Color::rgb(140, 140, 140)
+            } else {
+                st.color
+            };
+
+            let focused = self.interaction.focused == Some(nid);
+            let caret_chars = if focused {
+                self.editors.get(&nid).map(|e| e.caret).unwrap_or(0)
+            } else {
+                0
+            };
+            let sel_range = if focused {
+                self.editors.get(&nid).and_then(|e| e.selection_range())
+            } else {
+                None
+            };
+
+            // Lay out characters into (char_idx, x, y, ch) for multiline wrapping
+            let is_multiline = el.tag == "textarea";
+            let mut pen_x = Fx::from_int(cx);
+            let mut line_y = cy;
+            let mut caret_pos = (cx, cy);
+            let max_x = Fx::from_int(cx + cw);
+
+            for (idx, ch) in display_str.chars().enumerate() {
+                if !is_placeholder && focused && idx == caret_chars {
+                    caret_pos = (pen_x.to_int_round(), line_y);
+                }
+                if ch == '\n' && is_multiline {
+                    pen_x = Fx::from_int(cx);
+                    line_y += lh;
+                    continue;
+                }
+                let g_adv = self.font.glyph_advance(ch, fs);
+                if is_multiline && pen_x + g_adv > max_x && pen_x > Fx::from_int(cx) {
+                    pen_x = Fx::from_int(cx);
+                    line_y += lh;
+                }
+                let char_x = pen_x.to_int_round();
+                let char_w = g_adv.to_int_round().max(1);
+
+                if !is_placeholder
+                    && let Some((s0, s1)) = sel_range
+                    && idx >= s0
+                    && idx < s1
+                {
+                    self.fb.fill_rect_clipped(
+                        char_x,
+                        line_y,
+                        char_w,
+                        lh,
+                        Color::rgb(179, 212, 252),
+                        clip,
+                    );
+                }
+
+                let g = self.font.rasterize_char(ch, fs);
+                let gx0 = char_x + g.bearing_x;
+                let gy0 = line_y + asc - g.bearing_y;
+                for row in 0..g.height {
+                    let py = gy0 + row;
+                    if py < clip.y || py >= clip.y + clip.h {
+                        continue;
+                    }
+                    for col in 0..g.width {
+                        let px = gx0 + col;
+                        if px < clip.x || px >= clip.x + clip.w {
+                            continue;
+                        }
+                        let cov = g.alpha[(row * g.width + col) as usize];
+                        if cov > 0 {
+                            self.fb.blend_pixel(px, py, color, cov);
+                        }
+                    }
+                }
+                pen_x += g_adv;
+            }
+            if focused && (is_placeholder || caret_chars >= val.chars().count()) {
+                caret_pos = if is_placeholder {
+                    (cx, cy)
+                } else {
+                    (pen_x.to_int_round(), line_y)
+                };
+            }
+
+            // IME preedit with underline
+            if focused && !self.ime_preedit.is_empty() {
+                let mut ime_x = Fx::from_int(caret_pos.0);
+                let pre_text = self.ime_preedit.clone();
+                let start_x = caret_pos.0;
+                for ch in pre_text.chars() {
+                    let g = self.font.rasterize_char(ch, fs);
+                    let gx0 = ime_x.to_int_round() + g.bearing_x;
+                    let gy0 = caret_pos.1 + asc - g.bearing_y;
+                    for row in 0..g.height {
+                        let py = gy0 + row;
+                        if py < clip.y || py >= clip.y + clip.h {
+                            continue;
+                        }
+                        for col in 0..g.width {
+                            let px = gx0 + col;
+                            if px < clip.x || px >= clip.x + clip.w {
+                                continue;
+                            }
+                            let cov = g.alpha[(row * g.width + col) as usize];
+                            if cov > 0 {
+                                self.fb.blend_pixel(px, py, color, cov);
+                            }
+                        }
+                    }
+                    ime_x += g.advance_px;
+                }
+                let pre_w = (ime_x.to_int_round() - start_x).max(1);
+                self.fb
+                    .fill_rect_clipped(start_x, caret_pos.1 + lh - 2, pre_w, 2, color, clip);
+                caret_pos.0 = ime_x.to_int_round();
+            }
+
+            // Caret
+            if focused {
+                self.fb
+                    .fill_rect_clipped(caret_pos.0, caret_pos.1, 2, lh, Color::BLACK, clip);
+            }
+        }
+        let child_scroll = acc_scroll_y
+            + b.node
+                .and_then(|id| paint_scrolls.get(&id).copied())
+                .unwrap_or(0);
+        for c in &b.children {
+            self.paint_inputs(c, child_scroll, paint_scrolls);
+        }
+    }
+
+    pub fn handle_event(&mut self, ev: UiEvent) {
+        self.recorded_events.push(ev.clone());
+        match ev {
+            UiEvent::SetScaleFactor { raw_fx } => {
+                if raw_fx >= 64 {
+                    self.scale_factor = Fx::from_raw(raw_fx);
+                    self.dirty_layout = true;
+                }
+            }
+            UiEvent::Resize { w, h } => {
+                if w > 0 && h > 0 {
+                    self.fb = Framebuffer::new(w, h);
+                    self.dirty_layout = true;
+                }
+            }
+            UiEvent::Scroll { dy } => {
+                let (lx, ly) = self.to_logical(self.last_cursor.0, self.last_cursor.1);
+                let log_dy = Fx::from_int(dy).div_fx(self.scale_factor).to_int_round();
+                let paint_scrolls = self.paint_scroll_map();
+                let hit = self
+                    .layout
+                    .as_ref()
+                    .and_then(|r| hit_test(r, lx, ly + self.scroll_y, &paint_scrolls));
+                let mut scrolled_node = None;
+                let mut cur = hit;
+                while let Some(id) = cur {
+                    if self.styles.get(id.0).map(|s| s.overflow) == Some(Overflow::Scroll) {
+                        scrolled_node = Some(id);
+                        break;
+                    }
+                    cur = self.state.doc.node(id).parent;
+                }
+                if let Some(nid) = scrolled_node {
+                    let max_scroll = self.max_scroll_for_node(nid);
+                    let cur_y = self.state.scroll_offsets.get(&nid).copied().unwrap_or(0);
+                    let next_y = (cur_y + log_dy).clamp(0, max_scroll);
+                    self.state.scroll_offsets.insert(nid, next_y);
+                    let _ = self.js.dispatch_event(nid, "scroll", &mut self.state);
+                } else {
+                    self.scroll_y += log_dy;
+                    self.clamp_scroll();
+                }
+                self.dirty_paint = true;
+            }
+            UiEvent::MouseMove { x, y } => {
+                self.last_cursor = (x, y);
+                let (lx, ly) = self.to_logical(x, y);
+                let paint_scrolls = self.paint_scroll_map();
+                let hit = self
+                    .layout
+                    .as_ref()
+                    .and_then(|r| hit_test(r, lx, ly + self.scroll_y, &paint_scrolls));
+                let prev = self.interaction.hovered.clone();
+                self.interaction.hovered.clear();
+                if let Some(id) = hit {
+                    let mut cur = Some(id);
+                    while let Some(n) = cur {
+                        self.interaction.hovered.insert(n);
+                        cur = self.state.doc.node(n).parent;
+                    }
+                }
+                if self.interaction.hovered != prev {
+                    for &id in self.interaction.hovered.symmetric_difference(&prev) {
+                        self.state.doc.mark_dirty(id, DirtyFlags::ALL);
+                    }
+                }
+            }
+            UiEvent::Click { x, y } => {
+                self.last_cursor = (x, y);
+                let (lx, ly) = self.to_logical(x, y);
+                let paint_scrolls = self.paint_scroll_map();
+                let hit = self
+                    .layout
+                    .as_ref()
+                    .and_then(|r| hit_test(r, lx, ly + self.scroll_y, &paint_scrolls));
+                let old_focus = self.interaction.focused;
+                self.interaction.focused = hit;
+                if old_focus != hit {
+                    if let Some(o) = old_focus {
+                        self.state.doc.mark_dirty(o, DirtyFlags::ALL);
+                    }
+                    if let Some(n) = hit {
+                        self.state.doc.mark_dirty(n, DirtyFlags::ALL);
+                    }
+                    self.dirty_paint = true;
+                }
+                if let Some(nid) = hit {
+                    if let NodeKind::Element(el) = &self.state.doc.node(nid).kind
+                        && (el.tag == "input" || el.tag == "textarea")
+                    {
+                        let attr_val = self
+                            .state
+                            .doc
+                            .get_attribute(nid, "value")
+                            .unwrap_or("")
+                            .to_string();
+                        self.editors
+                            .entry(nid)
+                            .and_modify(|ed| ed.set_text(&attr_val))
+                            .or_insert_with(|| TextEditor::new(attr_val));
+                    }
+                    // Bubble click up to nearest ancestor with listener or clicked node
+                    let mut cur = Some(nid);
+                    while let Some(id) = cur {
+                        if self
+                            .state
+                            .listeners
+                            .contains_key(&(id.0, "click".to_string()))
+                        {
+                            let _ = self.js.dispatch_event(id, "click", &mut self.state);
+                            break;
+                        }
+                        cur = self.state.doc.node(id).parent;
+                    }
+                }
+            }
+            UiEvent::KeyChar { ch } => {
+                if let Some(fid) = self.interaction.focused {
+                    let is_editable = matches!(
+                        &self.state.doc.node(fid).kind,
+                        NodeKind::Element(el) if el.tag == "input" || el.tag == "textarea"
+                    );
+                    if is_editable {
+                        let attr_val = self
+                            .state
+                            .doc
+                            .get_attribute(fid, "value")
+                            .unwrap_or("")
+                            .to_string();
+                        let ed = self
+                            .editors
+                            .entry(fid)
+                            .or_insert_with(|| TextEditor::new(attr_val));
+                        let mut buf = [0u8; 4];
+                        ed.insert_str(ch.encode_utf8(&mut buf));
+                        let new_val = ed.text.clone();
+                        self.state.doc.set_attribute(fid, "value", &new_val);
+                        let _ = self.js.dispatch_event(fid, "input", &mut self.state);
+                        self.dirty_paint = true;
+                    }
+                }
+            }
+            UiEvent::ImePreedit { text } => {
+                self.ime_preedit = text;
+                self.dirty_paint = true;
+            }
+            UiEvent::ImeCommit { text } => {
+                self.ime_preedit.clear();
+                for ch in text.chars() {
+                    self.handle_event(UiEvent::KeyChar { ch });
+                }
+            }
+            UiEvent::KeySpecial { key, shift } => {
+                if let Some(fid) = self.interaction.focused {
+                    let is_editable = matches!(
+                        &self.state.doc.node(fid).kind,
+                        NodeKind::Element(el) if el.tag == "input" || el.tag == "textarea"
+                    );
+                    if is_editable {
+                        let attr_val = self
+                            .state
+                            .doc
+                            .get_attribute(fid, "value")
+                            .unwrap_or("")
+                            .to_string();
+                        let ed = self
+                            .editors
+                            .entry(fid)
+                            .or_insert_with(|| TextEditor::new(attr_val));
+                        let mut changed = false;
+                        match key {
+                            SpecialKey::Backspace => {
+                                ed.backspace();
+                                changed = true;
+                            }
+                            SpecialKey::Delete => {
+                                ed.delete();
+                                changed = true;
+                            }
+                            SpecialKey::Enter => {
+                                if matches!(&self.state.doc.node(fid).kind, NodeKind::Element(el) if el.tag == "textarea")
+                                {
+                                    ed.insert_str("\n");
+                                    changed = true;
+                                }
+                            }
+                            SpecialKey::Left => ed.move_left(shift),
+                            SpecialKey::Right => ed.move_right(shift),
+                            SpecialKey::Home => ed.home(shift),
+                            SpecialKey::End => ed.end(shift),
+                            SpecialKey::SelectAll => ed.select_all(),
+                            SpecialKey::Copy => {
+                                if let Some(sel) = ed.selected_text() {
+                                    system_clipboard_set(&sel, &mut self.clipboard);
+                                }
+                            }
+                            SpecialKey::Cut => {
+                                if let Some(sel) = ed.selected_text() {
+                                    system_clipboard_set(&sel, &mut self.clipboard);
+                                    ed.backspace();
+                                    changed = true;
+                                }
+                            }
+                            SpecialKey::Paste => {
+                                let txt = system_clipboard_get(&self.clipboard);
+                                if !txt.is_empty() {
+                                    ed.insert_str(&txt);
+                                    changed = true;
+                                }
+                            }
+                            SpecialKey::Undo => changed = ed.undo(),
+                            SpecialKey::Redo => changed = ed.redo(),
+                        }
+                        if changed {
+                            let new_val = ed.text.clone();
+                            self.state.doc.set_attribute(fid, "value", &new_val);
+                            let _ = self.js.dispatch_event(fid, "input", &mut self.state);
+                        }
+                        self.dirty_paint = true;
+                    }
+                }
+            }
+        }
+        self.relayout_if_needed();
+    }
+
+    fn to_logical(&self, x: i32, y: i32) -> (i32, i32) {
+        if self.scale_factor == Fx::ONE {
+            (x, y)
+        } else {
+            (
+                Fx::from_int(x).div_fx(self.scale_factor).to_int_round(),
+                Fx::from_int(y).div_fx(self.scale_factor).to_int_round(),
+            )
+        }
+    }
+
+    fn max_scroll_for_node(&self, nid: NodeId) -> i32 {
+        let Some(root) = &self.layout else {
+            return 0;
+        };
+        let Some(b) = find_layout_box(root, nid) else {
+            return 0;
+        };
+        let view_h = b.content_height().to_int_round();
+        let virtual_h = self
+            .state
+            .doc
+            .get_attribute(nid, "data-virtual-height")
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(0);
+        let child_bottom = b
+            .children
+            .iter()
+            .map(|c| (c.y + c.height + c.margin.bottom - b.content_y()).to_int_round())
+            .max()
+            .unwrap_or(0);
+        (child_bottom.max(virtual_h) - view_h).max(0)
+    }
+}
+
+fn find_layout_box(b: &LayoutBox, target: NodeId) -> Option<&LayoutBox> {
+    if b.node == Some(target) {
+        return Some(b);
+    }
+    for c in &b.children {
+        if let Some(found) = find_layout_box(c, target) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn hit_test(
+    b: &LayoutBox,
+    x: i32,
+    y: i32,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+) -> Option<NodeId> {
+    let bx = b.x.to_int_round();
+    let by = b.y.to_int_round();
+    let bw = b.width.to_int_round();
+    let bh = b.height.to_int_round();
+    if x < bx || y < by || x >= bx + bw || y >= by + bh {
+        return None;
+    }
+    let child_y = y + b
+        .node
+        .and_then(|id| scroll_offsets.get(&id).copied())
+        .unwrap_or(0);
+    for c in b.children.iter().rev() {
+        if let Some(hit) = hit_test(c, x, child_y, scroll_offsets) {
+            return Some(hit);
+        }
+    }
+    b.node
+}

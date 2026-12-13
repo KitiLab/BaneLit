@@ -1,0 +1,9 @@
+[package]
+name = "banelit-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+banelit-core = { path = "../banelit-core" }
+rquickjs = "0.9"

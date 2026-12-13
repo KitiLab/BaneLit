@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Electron Notes</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: monospace; }
+.app { display: flex; flex-direction: row; width: 100vw; height: 100vh; background: #fff; color: #1a202c; }
+.app-dark { background: #1a202c; color: #edf2f7; }
+.sidebar { width: 300px; background: #f0f2f5; padding: 16px; border-right: 1px solid #d0d7de; display: flex; flex-direction: column; }
+.main { flex: 1; padding: 20px; }
+.toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
+.btn { padding: 8px 12px; background: #2b6cb0; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+.btn-danger { padding: 8px 12px; background: #c53030; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+.btn-secondary { padding: 8px 12px; background: #718096; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+.search-input { width: 100%; height: 28px; padding: 4px 8px; margin-bottom: 10px; border: 1px solid #cbd5e0; border-radius: 4px; }
+.note-scroll { flex: 1; overflow-y: auto; }
+.note-item { height: 26px; padding: 2px 8px; margin-bottom: 4px; background: #fff; color: #1a202c; border: 1px solid #d0d7de; border-radius: 4px; font-size: 13px; cursor: pointer; }
+.note-selected { border: 2px solid #2b6cb0; background: #ebf8ff; }
+.title-input { display: block; width: 700px; height: 36px; padding: 8px; margin-bottom: 12px; border: 1px solid #cbd5e0; border-radius: 4px; font-size: 18px; }
+.body-input { display: block; width: 700px; height: 340px; padding: 8px; margin-bottom: 12px; border: 1px solid #cbd5e0; border-radius: 4px; font-size: 14px; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="app-root" class="app">
+  <div class="sidebar">
+    <div class="toolbar">
+      <button id="new-btn" class="btn">New</button>
+      <button id="settings-btn" class="btn-secondary">Settings</button>
+    </div>
+    <input id="search-input" class="search-input" type="text" placeholder="Search notes..." />
+    <div id="list-info">1000 notes</div>
+    <div id="note-list-scroll" class="note-scroll"></div>
+  </div>
+  <div class="main">
+    <div id="editor-view">
+      <input id="note-title" class="title-input" type="text" placeholder="Note title" />
+      <textarea id="note-body" class="body-input" placeholder="Write your note..."></textarea>
+      <div class="toolbar">
+        <button id="save-btn" class="btn">Save</button>
+        <button id="delete-btn" class="btn-danger">Delete</button>
+      </div>
+      <div id="status">Ready</div>
+      <dialog id="confirm-dialog">
+        <p>Delete this note?</p>
+        <button id="confirm-delete" class="btn-danger">Confirm</button>
+        <button id="cancel-delete" class="btn-secondary">Cancel</button>
+      </dialog>
+    </div>
+    <div id="settings-view" class="hidden">
+      <h2>Settings</h2>
+      <p id="theme-label">Theme: light</p>
+      <button id="theme-btn" class="btn">Toggle Theme</button>
+      <button id="back-btn" class="btn-secondary">Back to Editor</button>
+    </div>
+  </div>
+</div>
+<script>
+const ROW_H = 30;
+const VISIBLE = 21;
+let notes = [];
+let filtered = [];
+let selected = 0;
+
+function loadNotes() {
+  const raw = localStorage.getItem("notes");
+  if (raw) {
+    notes = JSON.parse(raw);
+  } else {
+    notes = Array.from({ length: 1000 }, (_, i) => ({ title: "Note " + (i + 1), body: "Body for note " + (i + 1) }));
+    localStorage.setItem("notes", JSON.stringify(notes));
+  }
+}
+
+const list = document.getElementById("note-list-scroll");
+const spacer = document.createElement("div");
+list.appendChild(spacer);
+const rowNodes = [];
+for (let i = 0; i < VISIBLE; i++) {
+  const el = document.createElement("div");
+  el.className = "note-item";
+  el.addEventListener("click", () => {
+    const start = Math.floor(list.scrollTop / ROW_H);
+    const idx = filtered[start + i];
+    if (idx !== undefined) selectNote(idx);
+  });
+  spacer.appendChild(el);
+  rowNodes.push(el);
+}
+
+function updateFilter() {
+  const q = (document.getElementById("search-input").value || "").toLowerCase();
+  filtered = [];
+  for (let i = 0; i < notes.length; i++) {
+    if (!q || notes[i].title.toLowerCase().includes(q)) filtered.push(i);
+  }
+  spacer.style.height = (filtered.length * ROW_H) + "px";
+  renderList();
+}
+
+function renderList() {
+  const start = Math.floor(list.scrollTop / ROW_H);
+  document.getElementById("list-info").textContent = filtered.length + " notes";
+  spacer.style.paddingTop = (start * ROW_H) + "px";
+  for (let i = 0; i < VISIBLE; i++) {
+    const idx = filtered[start + i];
+    const el = rowNodes[i];
+    if (idx === undefined) {
+      el.classList.add("hidden");
+    } else {
+      el.classList.remove("hidden");
+      el.textContent = notes[idx].title;
+      el.classList.toggle("note-selected", idx === selected);
+    }
+  }
+}
+
+function selectNote(idx) {
+  selected = idx;
+  document.getElementById("note-title").value = notes[idx].title;
+  document.getElementById("note-body").value = notes[idx].body;
+  document.getElementById("status").textContent = "Editing: " + notes[idx].title;
+  renderList();
+}
+
+list.addEventListener("scroll", renderList);
+document.getElementById("search-input").addEventListener("input", () => { list.scrollTop = 0; updateFilter(); });
+document.getElementById("new-btn").addEventListener("click", () => {
+  notes.unshift({ title: "Untitled", body: "" });
+  localStorage.setItem("notes", JSON.stringify(notes));
+  updateFilter(); selectNote(0);
+});
+document.getElementById("save-btn").addEventListener("click", () => {
+  notes[selected].title = document.getElementById("note-title").value;
+  notes[selected].body = document.getElementById("note-body").value;
+  localStorage.setItem("notes", JSON.stringify(notes));
+  updateFilter();
+  document.getElementById("status").textContent = "Saved";
+});
+document.getElementById("delete-btn").addEventListener("click", () => document.getElementById("confirm-dialog").showModal());
+document.getElementById("cancel-delete").addEventListener("click", () => document.getElementById("confirm-dialog").close());
+document.getElementById("confirm-delete").addEventListener("click", () => {
+  notes.splice(selected, 1);
+  if (selected >= notes.length) selected = Math.max(0, notes.length - 1);
+  localStorage.setItem("notes", JSON.stringify(notes));
+  updateFilter();
+  if (notes.length) selectNote(selected);
+  document.getElementById("confirm-dialog").close();
+});
+document.getElementById("settings-btn").addEventListener("click", () => {
+  document.getElementById("editor-view").classList.add("hidden");
+  document.getElementById("settings-view").classList.remove("hidden");
+});
+document.getElementById("back-btn").addEventListener("click", () => {
+  document.getElementById("settings-view").classList.add("hidden");
+  document.getElementById("editor-view").classList.remove("hidden");
+});
+document.getElementById("theme-btn").addEventListener("click", () => {
+  const next = (localStorage.getItem("theme") || "light") === "light" ? "dark" : "light";
+  localStorage.setItem("theme", next);
+  document.getElementById("app-root").classList.toggle("app-dark", next === "dark");
+  document.getElementById("theme-label").textContent = "Theme: " + next;
+});
+
+loadNotes();
+updateFilter();
+if (notes.length) selectNote(0);
+requestAnimationFrame(() => requestAnimationFrame(() => { if (window.benchHost) window.benchHost.firstFrame(); }));
+</script>
+</body>
+</html>

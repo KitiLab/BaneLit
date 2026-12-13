@@ -1,0 +1,1233 @@
+use std::collections::BTreeSet;
+
+use banelit_diag::{Diagnostic, Result};
+
+use crate::dom::{Document, ElementData, NodeId, NodeKind};
+use crate::fx::{Color, Fx};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Display {
+    #[default]
+    Block,
+    Inline,
+    Flex,
+    None,
+    Table,
+    TableRow,
+    TableCell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoxSizing {
+    #[default]
+    ContentBox,
+    BorderBox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FlexDirection {
+    #[default]
+    Row,
+    Column,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JustifyContent {
+    #[default]
+    FlexStart,
+    Center,
+    FlexEnd,
+    SpaceBetween,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlignItems {
+    #[default]
+    Stretch,
+    FlexStart,
+    Center,
+    FlexEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
+    Scroll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderStyle {
+    #[default]
+    None,
+    Solid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FontWeight {
+    #[default]
+    Normal,
+    Bold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SizeValue {
+    #[default]
+    Auto,
+    Px(Fx),
+    Pct(Fx),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarginValue {
+    #[default]
+    Zero,
+    Auto,
+    Px(Fx),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Edges<T> {
+    pub top: T,
+    pub right: T,
+    pub bottom: T,
+    pub left: T,
+}
+
+impl<T: Copy> Edges<T> {
+    pub const fn all(v: T) -> Self {
+        Self {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputedStyle {
+    pub display: Display,
+    pub box_sizing: BoxSizing,
+    pub width: SizeValue,
+    pub height: SizeValue,
+    pub min_width: SizeValue,
+    pub max_width: Option<SizeValue>,
+    pub min_height: SizeValue,
+    pub max_height: Option<SizeValue>,
+    pub margin: Edges<MarginValue>,
+    pub padding: Edges<Fx>,
+    pub border_width: Edges<Fx>,
+    pub border_color: Color,
+    pub border_style: BorderStyle,
+    pub flex_direction: FlexDirection,
+    pub justify_content: JustifyContent,
+    pub align_items: AlignItems,
+    pub flex_grow: Fx,
+    pub flex_shrink: Fx,
+    pub flex_basis: SizeValue,
+    pub gap: Fx,
+    pub overflow: Overflow,
+    pub visibility: Visibility,
+    pub background_color: Color,
+    pub color: Color,
+    pub opacity: u8,
+    pub border_radius: Fx,
+    pub font_size: Fx,
+    pub font_weight: FontWeight,
+    pub line_height: Option<Fx>,
+    pub text_align: TextAlign,
+}
+
+impl Default for ComputedStyle {
+    fn default() -> Self {
+        Self {
+            display: Display::Block,
+            box_sizing: BoxSizing::ContentBox,
+            width: SizeValue::Auto,
+            height: SizeValue::Auto,
+            min_width: SizeValue::Px(Fx::ZERO),
+            max_width: None,
+            min_height: SizeValue::Px(Fx::ZERO),
+            max_height: None,
+            margin: Edges::all(MarginValue::Zero),
+            padding: Edges::all(Fx::ZERO),
+            border_width: Edges::all(Fx::ZERO),
+            border_color: Color::BLACK,
+            border_style: BorderStyle::None,
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::FlexStart,
+            align_items: AlignItems::Stretch,
+            flex_grow: Fx::ZERO,
+            flex_shrink: Fx::ONE,
+            flex_basis: SizeValue::Auto,
+            gap: Fx::ZERO,
+            overflow: Overflow::Visible,
+            visibility: Visibility::Visible,
+            background_color: Color::TRANSPARENT,
+            color: Color::BLACK,
+            opacity: 255,
+            border_radius: Fx::ZERO,
+            font_size: Fx::from_int(16),
+            font_weight: FontWeight::Normal,
+            line_height: None,
+            text_align: TextAlign::Left,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Specificity(pub u16, pub u16, pub u16);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PseudoClass {
+    Hover,
+    Focus,
+    Active,
+    Disabled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompoundSelector {
+    pub tag: Option<String>,
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+    pub pseudos: Vec<PseudoClass>,
+    pub universal: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Combinator {
+    Descendant,
+    Child,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComplexSelector {
+    /// Stored left-to-right; `parts[i].0` is combinator from `parts[i-1]` to `parts[i]`.
+    pub head: CompoundSelector,
+    pub tail: Vec<(Combinator, CompoundSelector)>,
+}
+
+impl ComplexSelector {
+    pub fn specificity(&self) -> Specificity {
+        let mut a = 0u16;
+        let mut b = 0u16;
+        let mut c = 0u16;
+        let mut count = |comp: &CompoundSelector| {
+            if comp.id.is_some() {
+                a += 1;
+            }
+            b += (comp.classes.len() + comp.pseudos.len()) as u16;
+            if comp.tag.is_some() {
+                c += 1;
+            }
+        };
+        count(&self.head);
+        for (_, comp) in &self.tail {
+            count(comp);
+        }
+        Specificity(a, b, c)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decl {
+    Display(Display),
+    BoxSizing(BoxSizing),
+    Width(SizeValue),
+    Height(SizeValue),
+    MinWidth(SizeValue),
+    MaxWidth(Option<SizeValue>),
+    MinHeight(SizeValue),
+    MaxHeight(Option<SizeValue>),
+    MarginTop(MarginValue),
+    MarginRight(MarginValue),
+    MarginBottom(MarginValue),
+    MarginLeft(MarginValue),
+    PaddingTop(Fx),
+    PaddingRight(Fx),
+    PaddingBottom(Fx),
+    PaddingLeft(Fx),
+    BorderWidth(Edges<Fx>),
+    BorderColor(Color),
+    BorderStyle(BorderStyle),
+    FlexDirection(FlexDirection),
+    JustifyContent(JustifyContent),
+    AlignItems(AlignItems),
+    FlexGrow(Fx),
+    FlexShrink(Fx),
+    FlexBasis(SizeValue),
+    Gap(Fx),
+    Overflow(Overflow),
+    Visibility(Visibility),
+    BackgroundColor(Color),
+    Color(Color),
+    Opacity(u8),
+    BorderRadius(Fx),
+    FontSize(Fx),
+    FontWeight(FontWeight),
+    LineHeight(Option<Fx>),
+    TextAlign(TextAlign),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub selectors: Vec<ComplexSelector>,
+    pub declarations: Vec<Decl>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Stylesheet {
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InteractionState {
+    pub hovered: BTreeSet<NodeId>,
+    pub focused: Option<NodeId>,
+    pub active: BTreeSet<NodeId>,
+}
+
+/// Parse strict BaneLit CSS.
+pub fn parse_css(file: &str, src: &str, start_line: usize) -> Result<Stylesheet> {
+    let mut sc = CssScanner::new(file, src, start_line);
+    let mut rules = Vec::new();
+
+    loop {
+        sc.skip_ws_and_comments()?;
+        if sc.eof() {
+            break;
+        }
+        let (sl, scol) = (sc.line, sc.col);
+        let sel_str = sc.read_until('{').ok_or_else(|| {
+            sc.err(
+                sl,
+                scol,
+                "expected `{` after selector",
+                "add `{ ... }` rule body",
+            )
+        })?;
+        let selectors = parse_selector_list(sel_str, file, sl, scol)?;
+        sc.bump(); // '{'
+        let mut declarations = Vec::new();
+        loop {
+            sc.skip_ws_and_comments()?;
+            if sc.eof() {
+                return Err(sc.err(sl, scol, "unclosed CSS rule block", "add `}`"));
+            }
+            if sc.peek() == Some('}') {
+                sc.bump();
+                break;
+            }
+            let (pl, pcol) = (sc.line, sc.col);
+            let prop = sc.read_until(':').ok_or_else(|| {
+                sc.err(
+                    pl,
+                    pcol,
+                    "expected `:` after property name",
+                    "use `property: value;`",
+                )
+            })?;
+            sc.bump(); // ':'
+            let (vl, vcol) = (sc.line, sc.col);
+            let val = sc.read_decl_value().ok_or_else(|| {
+                sc.err(
+                    vl,
+                    vcol,
+                    "unterminated declaration",
+                    "end declaration with `;` or `}`",
+                )
+            })?;
+            if sc.peek() == Some(';') {
+                sc.bump();
+            }
+            parse_declaration(prop.trim(), val.trim(), file, pl, pcol, &mut declarations)?;
+        }
+        rules.push(Rule {
+            selectors,
+            declarations,
+        });
+    }
+
+    Ok(Stylesheet { rules })
+}
+
+struct CssScanner<'a> {
+    file: &'a str,
+    src: &'a str,
+    pos: usize,
+    line: usize,
+    col: usize,
+}
+
+impl<'a> CssScanner<'a> {
+    fn new(file: &'a str, src: &'a str, start_line: usize) -> Self {
+        Self {
+            file,
+            src,
+            pos: 0,
+            line: start_line,
+            col: 1,
+        }
+    }
+
+    fn eof(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += c.len_utf8();
+        if c == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        Some(c)
+    }
+
+    fn err(
+        &self,
+        line: usize,
+        col: usize,
+        reason: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Diagnostic {
+        Diagnostic::new(self.file, line, col, reason, fix)
+    }
+
+    fn skip_ws_and_comments(&mut self) -> Result<()> {
+        loop {
+            while let Some(c) = self.peek() {
+                if c.is_ascii_whitespace() {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            if self.rest().starts_with("/*") {
+                let (cl, ccol) = (self.line, self.col);
+                self.bump();
+                self.bump();
+                let mut closed = false;
+                while !self.eof() {
+                    if self.rest().starts_with("*/") {
+                        self.bump();
+                        self.bump();
+                        closed = true;
+                        break;
+                    }
+                    self.bump();
+                }
+                if !closed {
+                    return Err(self.err(
+                        cl,
+                        ccol,
+                        "unterminated CSS comment",
+                        "close comment with `*/`",
+                    ));
+                }
+                continue;
+            }
+            break;
+        }
+        Ok(())
+    }
+
+    fn read_until(&mut self, stop: char) -> Option<&'a str> {
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == stop {
+                return Some(&self.src[start..self.pos]);
+            }
+            self.bump();
+        }
+        None
+    }
+
+    fn read_decl_value(&mut self) -> Option<&'a str> {
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c == ';' || c == '}' {
+                return Some(&self.src[start..self.pos]);
+            }
+            self.bump();
+        }
+        None
+    }
+}
+
+fn parse_selector_list(
+    s: &str,
+    file: &str,
+    line: usize,
+    col: usize,
+) -> Result<Vec<ComplexSelector>> {
+    let mut out = Vec::new();
+    for part in s.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return Err(Diagnostic::new(
+                file,
+                line,
+                col,
+                "empty selector in selector list",
+                "remove extra `,`",
+            ));
+        }
+        out.push(parse_complex_selector(part, file, line, col)?);
+    }
+    Ok(out)
+}
+
+fn parse_complex_selector(s: &str, file: &str, line: usize, col: usize) -> Result<ComplexSelector> {
+    let mut tokens: Vec<&str> = Vec::new();
+    // Normalize `>` with spaces around it
+    let normalized = s.replace('>', " > ");
+    for tok in normalized.split_whitespace() {
+        tokens.push(tok);
+    }
+    if tokens.is_empty() {
+        return Err(Diagnostic::new(
+            file,
+            line,
+            col,
+            "empty selector",
+            "provide a tag, class, or id selector",
+        ));
+    }
+    let head = parse_compound_selector(tokens[0], file, line, col)?;
+    let mut tail = Vec::new();
+    let mut i = 1;
+    while i < tokens.len() {
+        if tokens[i] == ">" {
+            i += 1;
+            if i >= tokens.len() {
+                return Err(Diagnostic::new(
+                    file,
+                    line,
+                    col,
+                    "expected selector after `>`",
+                    "provide child selector",
+                ));
+            }
+            tail.push((
+                Combinator::Child,
+                parse_compound_selector(tokens[i], file, line, col)?,
+            ));
+        } else {
+            tail.push((
+                Combinator::Descendant,
+                parse_compound_selector(tokens[i], file, line, col)?,
+            ));
+        }
+        i += 1;
+    }
+    Ok(ComplexSelector { head, tail })
+}
+
+fn parse_compound_selector(
+    s: &str,
+    file: &str,
+    line: usize,
+    col: usize,
+) -> Result<CompoundSelector> {
+    if s == "*" {
+        return Ok(CompoundSelector {
+            universal: true,
+            ..Default::default()
+        });
+    }
+    let mut comp = CompoundSelector::default();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+
+    let read_ident = |start: usize| -> usize {
+        let mut j = start;
+        while j < bytes.len()
+            && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-' || bytes[j] == b'_')
+        {
+            j += 1;
+        }
+        j
+    };
+
+    if i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        let j = read_ident(i);
+        comp.tag = Some(s[i..j].to_ascii_lowercase());
+        i = j;
+    }
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'.' => {
+                let j = read_ident(i + 1);
+                if j == i + 1 {
+                    return Err(Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("invalid class selector `{s}`"),
+                        "add class name after `.`",
+                    ));
+                }
+                comp.classes.push(s[i + 1..j].to_string());
+                i = j;
+            }
+            b'#' => {
+                let j = read_ident(i + 1);
+                if j == i + 1 {
+                    return Err(Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("invalid id selector `{s}`"),
+                        "add id name after `#`",
+                    ));
+                }
+                comp.id = Some(s[i + 1..j].to_string());
+                i = j;
+            }
+            b':' => {
+                let j = read_ident(i + 1);
+                let pseudo = match &s[i + 1..j] {
+                    "hover" => PseudoClass::Hover,
+                    "focus" => PseudoClass::Focus,
+                    "active" => PseudoClass::Active,
+                    "disabled" => PseudoClass::Disabled,
+                    other => {
+                        return Err(Diagnostic::new(
+                            file,
+                            line,
+                            col,
+                            format!("unsupported pseudo-class `:{other}`"),
+                            "use `:hover`, `:focus`, `:active`, or `:disabled`",
+                        ));
+                    }
+                };
+                comp.pseudos.push(pseudo);
+                i = j;
+            }
+            _ => {
+                return Err(Diagnostic::new(
+                    file,
+                    line,
+                    col,
+                    format!("unsupported selector syntax `{s}`"),
+                    "use tag, `.class`, `#id`, `*`, `>`, or `:hover/:focus/:active/:disabled`",
+                ));
+            }
+        }
+    }
+    Ok(comp)
+}
+
+fn parse_size(v: &str) -> Option<SizeValue> {
+    if v == "auto" {
+        return Some(SizeValue::Auto);
+    }
+    if let Some(p) = v.strip_suffix('%') {
+        return Fx::parse_decimal(p).map(SizeValue::Pct);
+    }
+    Fx::parse_px(v).map(SizeValue::Px)
+}
+
+fn parse_margin_val(v: &str) -> Option<MarginValue> {
+    if v == "auto" {
+        Some(MarginValue::Auto)
+    } else {
+        Fx::parse_px(v).map(MarginValue::Px)
+    }
+}
+
+fn parse_4_edges<T: Copy, F: Fn(&str) -> Option<T>>(val: &str, parse_one: F) -> Option<Edges<T>> {
+    let parts: Vec<&str> = val.split_whitespace().collect();
+    match parts.as_slice() {
+        [a] => Some(Edges::all(parse_one(a)?)),
+        [v, h] => {
+            let v = parse_one(v)?;
+            let h = parse_one(h)?;
+            Some(Edges {
+                top: v,
+                right: h,
+                bottom: v,
+                left: h,
+            })
+        }
+        [t, h, b] => {
+            let t = parse_one(t)?;
+            let h = parse_one(h)?;
+            let b = parse_one(b)?;
+            Some(Edges {
+                top: t,
+                right: h,
+                bottom: b,
+                left: h,
+            })
+        }
+        [t, r, b, l] => Some(Edges {
+            top: parse_one(t)?,
+            right: parse_one(r)?,
+            bottom: parse_one(b)?,
+            left: parse_one(l)?,
+        }),
+        _ => None,
+    }
+}
+
+fn parse_declaration(
+    prop: &str,
+    val: &str,
+    file: &str,
+    line: usize,
+    col: usize,
+    out: &mut Vec<Decl>,
+) -> Result<()> {
+    let bad_val = || {
+        Diagnostic::new(
+            file,
+            line,
+            col,
+            format!("invalid value `{val}` for `{prop}`"),
+            "check docs/subset-spec.md for allowed values",
+        )
+    };
+    let p = prop.to_ascii_lowercase();
+    match p.as_str() {
+        "display" => {
+            let d = match val {
+                "block" => Display::Block,
+                "inline" => Display::Inline,
+                "flex" => Display::Flex,
+                "none" => Display::None,
+                "table" => Display::Table,
+                "table-row" => Display::TableRow,
+                "table-cell" => Display::TableCell,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Display(d));
+        }
+        "box-sizing" => {
+            let b = match val {
+                "content-box" => BoxSizing::ContentBox,
+                "border-box" => BoxSizing::BorderBox,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::BoxSizing(b));
+        }
+        "width" => out.push(Decl::Width(parse_size(val).ok_or_else(bad_val)?)),
+        "height" => out.push(Decl::Height(parse_size(val).ok_or_else(bad_val)?)),
+        "min-width" => out.push(Decl::MinWidth(parse_size(val).ok_or_else(bad_val)?)),
+        "max-width" => {
+            out.push(Decl::MaxWidth(if val == "none" {
+                None
+            } else {
+                Some(parse_size(val).ok_or_else(bad_val)?)
+            }));
+        }
+        "min-height" => out.push(Decl::MinHeight(parse_size(val).ok_or_else(bad_val)?)),
+        "max-height" => {
+            out.push(Decl::MaxHeight(if val == "none" {
+                None
+            } else {
+                Some(parse_size(val).ok_or_else(bad_val)?)
+            }));
+        }
+        "margin" => {
+            let e = parse_4_edges(val, parse_margin_val).ok_or_else(bad_val)?;
+            out.push(Decl::MarginTop(e.top));
+            out.push(Decl::MarginRight(e.right));
+            out.push(Decl::MarginBottom(e.bottom));
+            out.push(Decl::MarginLeft(e.left));
+        }
+        "margin-top" => out.push(Decl::MarginTop(parse_margin_val(val).ok_or_else(bad_val)?)),
+        "margin-right" => out.push(Decl::MarginRight(
+            parse_margin_val(val).ok_or_else(bad_val)?,
+        )),
+        "margin-bottom" => out.push(Decl::MarginBottom(
+            parse_margin_val(val).ok_or_else(bad_val)?,
+        )),
+        "margin-left" => out.push(Decl::MarginLeft(parse_margin_val(val).ok_or_else(bad_val)?)),
+        "padding" => {
+            let e = parse_4_edges(val, Fx::parse_px).ok_or_else(bad_val)?;
+            out.push(Decl::PaddingTop(e.top));
+            out.push(Decl::PaddingRight(e.right));
+            out.push(Decl::PaddingBottom(e.bottom));
+            out.push(Decl::PaddingLeft(e.left));
+        }
+        "padding-top" => out.push(Decl::PaddingTop(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "padding-right" => out.push(Decl::PaddingRight(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "padding-bottom" => out.push(Decl::PaddingBottom(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "padding-left" => out.push(Decl::PaddingLeft(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "border" => {
+            if val == "none" {
+                out.push(Decl::BorderStyle(BorderStyle::None));
+                out.push(Decl::BorderWidth(Edges::all(Fx::ZERO)));
+            } else {
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return Err(bad_val());
+                }
+                let w = Fx::parse_px(parts[0]).ok_or_else(bad_val)?;
+                let st = match parts[1] {
+                    "solid" => BorderStyle::Solid,
+                    "none" => BorderStyle::None,
+                    _ => return Err(bad_val()),
+                };
+                let c = Color::parse(parts[2]).ok_or_else(bad_val)?;
+                out.push(Decl::BorderWidth(Edges::all(w)));
+                out.push(Decl::BorderStyle(st));
+                out.push(Decl::BorderColor(c));
+            }
+        }
+        "border-width" => {
+            let e = parse_4_edges(val, Fx::parse_px).ok_or_else(bad_val)?;
+            out.push(Decl::BorderWidth(e));
+        }
+        "border-color" => out.push(Decl::BorderColor(Color::parse(val).ok_or_else(bad_val)?)),
+        "border-style" => {
+            let st = match val {
+                "solid" => BorderStyle::Solid,
+                "none" => BorderStyle::None,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::BorderStyle(st));
+        }
+        "flex-direction" => {
+            let d = match val {
+                "row" => FlexDirection::Row,
+                "column" => FlexDirection::Column,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::FlexDirection(d));
+        }
+        "justify-content" => {
+            let j = match val {
+                "flex-start" => JustifyContent::FlexStart,
+                "center" => JustifyContent::Center,
+                "flex-end" => JustifyContent::FlexEnd,
+                "space-between" => JustifyContent::SpaceBetween,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::JustifyContent(j));
+        }
+        "align-items" => {
+            let a = match val {
+                "stretch" => AlignItems::Stretch,
+                "flex-start" => AlignItems::FlexStart,
+                "center" => AlignItems::Center,
+                "flex-end" => AlignItems::FlexEnd,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::AlignItems(a));
+        }
+        "flex-grow" => out.push(Decl::FlexGrow(Fx::parse_decimal(val).ok_or_else(bad_val)?)),
+        "flex-shrink" => out.push(Decl::FlexShrink(
+            Fx::parse_decimal(val).ok_or_else(bad_val)?,
+        )),
+        "flex-basis" => out.push(Decl::FlexBasis(parse_size(val).ok_or_else(bad_val)?)),
+        "gap" => out.push(Decl::Gap(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "overflow" => {
+            let o = match val {
+                "visible" => Overflow::Visible,
+                "hidden" => Overflow::Hidden,
+                "scroll" => Overflow::Scroll,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Overflow(o));
+        }
+        "visibility" => {
+            let v = match val {
+                "visible" => Visibility::Visible,
+                "hidden" => Visibility::Hidden,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Visibility(v));
+        }
+        "background-color" => {
+            out.push(Decl::BackgroundColor(
+                Color::parse(val).ok_or_else(bad_val)?,
+            ));
+        }
+        "color" => out.push(Decl::Color(Color::parse(val).ok_or_else(bad_val)?)),
+        "opacity" => {
+            let f = Fx::parse_decimal(val).ok_or_else(bad_val)?;
+            let a = ((f.raw().clamp(0, 64) * 255 + 32) / 64) as u8;
+            out.push(Decl::Opacity(a));
+        }
+        "border-radius" => out.push(Decl::BorderRadius(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "font-size" => out.push(Decl::FontSize(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "font-weight" => {
+            let w = match val {
+                "normal" | "400" => FontWeight::Normal,
+                "bold" | "700" => FontWeight::Bold,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::FontWeight(w));
+        }
+        "line-height" => {
+            out.push(Decl::LineHeight(if val == "normal" {
+                None
+            } else {
+                Some(Fx::parse_px(val).ok_or_else(bad_val)?)
+            }));
+        }
+        "text-align" => {
+            let a = match val {
+                "left" => TextAlign::Left,
+                "center" => TextAlign::Center,
+                "right" => TextAlign::Right,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::TextAlign(a));
+        }
+        _ => {
+            return Err(Diagnostic::new(
+                file,
+                line,
+                col,
+                format!("unsupported CSS property `{prop}`"),
+                "use a supported property from docs/subset-spec.md",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn matches_compound(
+    doc: &Document,
+    node_id: NodeId,
+    el: &ElementData,
+    comp: &CompoundSelector,
+    state: &InteractionState,
+) -> bool {
+    if !comp.universal {
+        if let Some(tag) = &comp.tag
+            && &el.tag != tag
+        {
+            return false;
+        }
+        if let Some(id) = &comp.id
+            && el.id.as_ref() != Some(id)
+        {
+            return false;
+        }
+        for cls in &comp.classes {
+            if !el.classes.iter().any(|c| c == cls) {
+                return false;
+            }
+        }
+    }
+    for p in &comp.pseudos {
+        let ok = match p {
+            PseudoClass::Hover => state.hovered.contains(&node_id),
+            PseudoClass::Focus => state.focused == Some(node_id),
+            PseudoClass::Active => state.active.contains(&node_id),
+            PseudoClass::Disabled => doc.get_attribute(node_id, "disabled").is_some(),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn matches_complex(
+    doc: &Document,
+    node_id: NodeId,
+    sel: &ComplexSelector,
+    state: &InteractionState,
+) -> bool {
+    // Match right-to-left
+    let last_comp = sel.tail.last().map(|t| &t.1).unwrap_or(&sel.head);
+    let NodeKind::Element(el) = &doc.node(node_id).kind else {
+        return false;
+    };
+    if !matches_compound(doc, node_id, el, last_comp, state) {
+        return false;
+    }
+    if sel.tail.is_empty() {
+        return true;
+    }
+    let mut cur = node_id;
+    for idx in (0..sel.tail.len()).rev() {
+        let comb = sel.tail[idx].0;
+        let target_comp = if idx == 0 {
+            &sel.head
+        } else {
+            &sel.tail[idx - 1].1
+        };
+        match comb {
+            Combinator::Child => {
+                let Some(parent) = doc.node(cur).parent else {
+                    return false;
+                };
+                let NodeKind::Element(pel) = &doc.node(parent).kind else {
+                    return false;
+                };
+                if !matches_compound(doc, parent, pel, target_comp, state) {
+                    return false;
+                }
+                cur = parent;
+            }
+            Combinator::Descendant => {
+                let mut anc = doc.node(cur).parent;
+                let mut found = None;
+                while let Some(a) = anc {
+                    if let NodeKind::Element(ael) = &doc.node(a).kind
+                        && matches_compound(doc, a, ael, target_comp, state)
+                    {
+                        found = Some(a);
+                        break;
+                    }
+                    anc = doc.node(a).parent;
+                }
+                match found {
+                    Some(a) => cur = a,
+                    None => return false,
+                }
+            }
+        }
+    }
+    true
+}
+
+fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
+    let mut s = ComputedStyle {
+        // Inherited properties
+        color: parent_style.color,
+        font_size: parent_style.font_size,
+        font_weight: parent_style.font_weight,
+        line_height: parent_style.line_height,
+        text_align: parent_style.text_align,
+        visibility: parent_style.visibility,
+        ..ComputedStyle::default()
+    };
+    match tag {
+        "head" | "style" | "script" | "title" => s.display = Display::None,
+        "span" | "a" | "em" | "code" | "br" => s.display = Display::Inline,
+        "strong" => {
+            s.display = Display::Inline;
+            s.font_weight = FontWeight::Bold;
+        }
+        "button" | "input" | "textarea" => s.display = Display::Inline,
+        "table" => s.display = Display::Table,
+        "tr" => s.display = Display::TableRow,
+        "th" | "td" => s.display = Display::TableCell,
+        "h1" => {
+            s.font_size = Fx::from_int(32);
+            s.font_weight = FontWeight::Bold;
+        }
+        "h2" => {
+            s.font_size = Fx::from_int(24);
+            s.font_weight = FontWeight::Bold;
+        }
+        "h3" => {
+            s.font_size = Fx::from_int(20);
+            s.font_weight = FontWeight::Bold;
+        }
+        _ => {}
+    }
+    s
+}
+
+fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
+    match decl {
+        Decl::Display(v) => style.display = *v,
+        Decl::BoxSizing(v) => style.box_sizing = *v,
+        Decl::Width(v) => style.width = *v,
+        Decl::Height(v) => style.height = *v,
+        Decl::MinWidth(v) => style.min_width = *v,
+        Decl::MaxWidth(v) => style.max_width = *v,
+        Decl::MinHeight(v) => style.min_height = *v,
+        Decl::MaxHeight(v) => style.max_height = *v,
+        Decl::MarginTop(v) => style.margin.top = *v,
+        Decl::MarginRight(v) => style.margin.right = *v,
+        Decl::MarginBottom(v) => style.margin.bottom = *v,
+        Decl::MarginLeft(v) => style.margin.left = *v,
+        Decl::PaddingTop(v) => style.padding.top = *v,
+        Decl::PaddingRight(v) => style.padding.right = *v,
+        Decl::PaddingBottom(v) => style.padding.bottom = *v,
+        Decl::PaddingLeft(v) => style.padding.left = *v,
+        Decl::BorderWidth(v) => style.border_width = *v,
+        Decl::BorderColor(v) => style.border_color = *v,
+        Decl::BorderStyle(v) => style.border_style = *v,
+        Decl::FlexDirection(v) => style.flex_direction = *v,
+        Decl::JustifyContent(v) => style.justify_content = *v,
+        Decl::AlignItems(v) => style.align_items = *v,
+        Decl::FlexGrow(v) => style.flex_grow = *v,
+        Decl::FlexShrink(v) => style.flex_shrink = *v,
+        Decl::FlexBasis(v) => style.flex_basis = *v,
+        Decl::Gap(v) => style.gap = *v,
+        Decl::Overflow(v) => style.overflow = *v,
+        Decl::Visibility(v) => style.visibility = *v,
+        Decl::BackgroundColor(v) => style.background_color = *v,
+        Decl::Color(v) => style.color = *v,
+        Decl::Opacity(v) => style.opacity = *v,
+        Decl::BorderRadius(v) => style.border_radius = *v,
+        Decl::FontSize(v) => style.font_size = *v,
+        Decl::FontWeight(v) => style.font_weight = *v,
+        Decl::LineHeight(v) => style.line_height = *v,
+        Decl::TextAlign(v) => style.text_align = *v,
+    }
+}
+
+/// Compute styles for the entire document.
+pub fn cascade(
+    doc: &Document,
+    sheets: &[Stylesheet],
+    state: &InteractionState,
+) -> Vec<ComputedStyle> {
+    let mut styles = vec![ComputedStyle::default(); doc.nodes.len()];
+    compute_node_style(
+        doc,
+        doc.root,
+        sheets,
+        state,
+        &ComputedStyle::default(),
+        &mut styles,
+        false,
+    );
+    styles
+}
+
+/// Recompute styles only for nodes marked `dirty.style`.
+pub fn restyle_dirty(
+    doc: &Document,
+    sheets: &[Stylesheet],
+    state: &InteractionState,
+    styles: &mut Vec<ComputedStyle>,
+) {
+    if styles.len() != doc.nodes.len() {
+        *styles = cascade(doc, sheets, state);
+        return;
+    }
+    compute_node_style(
+        doc,
+        doc.root,
+        sheets,
+        state,
+        &ComputedStyle::default(),
+        styles,
+        true,
+    );
+}
+
+fn compute_node_style(
+    doc: &Document,
+    node_id: NodeId,
+    sheets: &[Stylesheet],
+    state: &InteractionState,
+    parent_style: &ComputedStyle,
+    styles: &mut [ComputedStyle],
+    dirty_only: bool,
+) {
+    let node = doc.node(node_id);
+    if !dirty_only || node.dirty.style {
+        styles[node_id.0] = match &node.kind {
+            NodeKind::Document => ComputedStyle::default(),
+            NodeKind::Text(_) => ComputedStyle {
+                color: parent_style.color,
+                font_size: parent_style.font_size,
+                font_weight: parent_style.font_weight,
+                line_height: parent_style.line_height,
+                text_align: parent_style.text_align,
+                visibility: parent_style.visibility,
+                display: Display::Inline,
+                ..ComputedStyle::default()
+            },
+            NodeKind::Element(el) => {
+                let mut s = default_ua_style(&el.tag, parent_style);
+                if el.tag == "dialog" && !el.attrs.contains_key("open") {
+                    s.display = Display::None;
+                }
+                let mut matched: Vec<(Specificity, usize, &[Decl])> = Vec::new();
+                let mut order = 0usize;
+                for sheet in sheets {
+                    for rule in &sheet.rules {
+                        let mut best_spec: Option<Specificity> = None;
+                        for sel in &rule.selectors {
+                            if matches_complex(doc, node_id, sel, state) {
+                                let sp = sel.specificity();
+                                best_spec = Some(match best_spec {
+                                    Some(prev) if prev >= sp => prev,
+                                    _ => sp,
+                                });
+                            }
+                        }
+                        if let Some(sp) = best_spec {
+                            matched.push((sp, order, &rule.declarations));
+                        }
+                        order += 1;
+                    }
+                }
+                matched.sort_by_key(|(sp, ord, _)| (*sp, *ord));
+                for (_, _, decls) in matched {
+                    for d in decls {
+                        apply_decl(&mut s, d);
+                    }
+                }
+                if s.border_style == BorderStyle::None {
+                    s.border_width = Edges::all(Fx::ZERO);
+                }
+                s
+            }
+        };
+    }
+
+    let my_style = styles[node_id.0].clone();
+    for &c in &node.children {
+        compute_node_style(doc, c, sheets, state, &my_style, styles, dirty_only);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::html::parse_html;
+
+    #[test]
+    fn specificity_and_cascade() {
+        let doc = parse_html(
+            "t.html",
+            "<html><head><style>#a { color: red; } .b { color: blue; } div { color: green; }</style></head><body><div id=\"a\" class=\"b\">x</div></body></html>",
+        )
+        .unwrap();
+        let sheet = parse_css("t.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+        let styles = cascade(&doc, &[sheet], &InteractionState::default());
+        let a = doc.get_element_by_id("a").unwrap();
+        assert_eq!(styles[a.0].color, Color::rgb(255, 0, 0));
+    }
+
+    #[test]
+    fn rejects_unsupported_property() {
+        let err = parse_css("t.css", "div { float: left; }", 1).unwrap_err();
+        assert!(err.reason.contains("unsupported CSS property"));
+    }
+}

@@ -1,0 +1,7 @@
+body x=0 y=0 w=800 h=70
+  div x=0 y=0 w=200 h=70
+    #anon x=0 y=0 w=200 h=20
+      line x=0 y=0 w=24 h=20 "top"
+    p x=0 y=20 w=200 h=30
+    #anon x=0 y=50 w=200 h=20
+      line x=0 y=50 w=24 h=20 "bot"
