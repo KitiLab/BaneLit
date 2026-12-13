@@ -27,7 +27,9 @@ fn all_layout_fixtures_match_expected() {
         let expected_path = html_path.with_extension("expected");
         let name = html_path.file_name().unwrap().to_string_lossy();
         let src = fs::read_to_string(&html_path).expect("read html");
-        let expected = fs::read_to_string(&expected_path).expect("read expected");
+        let expected = fs::read_to_string(&expected_path)
+            .expect("read expected")
+            .replace("\r\n", "\n");
 
         let doc = parse_html(&name, &src).unwrap_or_else(|d| panic!("{name}: {d}"));
         let mut sheets = Vec::new();
