@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  body { background-color: #f1f5f9; padding: 16px; color: #0f172a; }
+  .header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .title { font-size: 20px; color: #0f172a; }
+  .card { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .note-title { font-size: 16px; color: #1e293b; margin-bottom: 4px; }
+  .note-body { font-size: 14px; color: #475569; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <svg width="28" height="28" viewBox="0 0 28 28">
+      <rect x="2" y="2" width="24" height="24" fill="#2563eb" />
+      <circle cx="14" cy="14" r="6" fill="#ffffff" />
+      <line x1="6" y1="22" x2="22" y2="22" stroke="#93c5fd" stroke-width="2" />
+    </svg>
+    <div class="title">BaneLit 笔记 / メモ</div>
+    <img width="24" height="24" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAF0lEQVR4nGP4z8AAQv9hNAMyB0wTVAEALFAf4bytevoAAAAASUVORK5CYII=" />
+  </div>
+  <div class="card">
+    <div class="note-title">中文测试笔记</div>
+    <div class="note-body">这是一段用于验证跨平台字节级确定性渲染与自动换行的中文文本内容。</div>
+  </div>
+  <div class="card">
+    <div class="note-title">日本語ノート</div>
+    <div class="note-body">ひらがな・カタカナ・漢字が同じピクセルで描画されます。</div>
+  </div>
+</body>
+</html>

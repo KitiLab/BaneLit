@@ -6,10 +6,10 @@ const ALLOWED_TAGS: &[&str] = &[
     "html", "head", "title", "style", "script", "body", "div", "section", "header", "footer",
     "main", "nav", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "span", "a",
     "strong", "em", "code", "br", "button", "input", "textarea", "dialog", "table", "thead",
-    "tbody", "tr", "th", "td", "menu", "menuitem",
+    "tbody", "tr", "th", "td", "menu", "menuitem", "img", "svg", "rect", "circle", "line", "path",
 ];
 
-const VOID_TAGS: &[&str] = &["br", "input"];
+const VOID_TAGS: &[&str] = &["br", "input", "img"];
 
 const ALLOWED_ATTRS: &[&str] = &[
     "id",
@@ -22,6 +22,26 @@ const ALLOWED_ATTRS: &[&str] = &[
     "role",
     "aria-label",
     "href",
+    "src",
+    "alt",
+    "width",
+    "height",
+    "viewbox",
+    "x",
+    "y",
+    "rx",
+    "ry",
+    "cx",
+    "cy",
+    "r",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "d",
+    "fill",
+    "stroke",
+    "stroke-width",
 ];
 
 struct Scanner<'a> {

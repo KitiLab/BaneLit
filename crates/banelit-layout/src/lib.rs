@@ -157,6 +157,43 @@ impl StyleExt for ComputedStyle {
     }
 }
 
+fn parse_attr_px(doc: &Document, node_id: NodeId, name: &str) -> Option<Fx> {
+    let NodeKind::Element(el) = &doc.node(node_id).kind else {
+        return None;
+    };
+    let raw = el.attrs.get(name)?;
+    let trimmed = raw.trim().strip_suffix("px").unwrap_or(raw.trim());
+    let val: f32 = trimmed.parse().ok()?;
+    if val >= 0.0 {
+        Some(Fx::from_raw((val * 64.0).round() as i32))
+    } else {
+        None
+    }
+}
+
+fn parse_svg_viewbox_size(doc: &Document, node_id: NodeId) -> Option<(Fx, Fx)> {
+    let NodeKind::Element(el) = &doc.node(node_id).kind else {
+        return None;
+    };
+    if el.tag != "svg" {
+        return None;
+    }
+    let vb = el.attrs.get("viewbox")?;
+    let nums: Vec<f32> = vb
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+        Some((
+            Fx::from_raw((nums[2] * 64.0).round() as i32),
+            Fx::from_raw((nums[3] * 64.0).round() as i32),
+        ))
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_node(
     doc: &Document,
@@ -181,6 +218,8 @@ fn layout_node(
         NodeKind::Text(_) => "#text".to_string(),
     };
 
+    let is_replaced = matches!(label.as_str(), "img" | "svg");
+
     let padding = style.padding;
     let border = style.border_width;
     let mut margin = Edges {
@@ -190,15 +229,20 @@ fn layout_node(
         left: resolve_margin(style.margin.left),
     };
 
-    let spec_w = forced_w.or_else(|| {
-        resolve_size(style.width, Some(avail_w)).map(|w| {
-            if forced_w.is_some() {
-                w
-            } else {
-                to_border_box_w_style(w, style)
-            }
+    let spec_w = forced_w
+        .or_else(|| {
+            resolve_size(style.width, Some(avail_w)).map(|w| to_border_box_w_style(w, style))
         })
-    });
+        .or_else(|| {
+            if is_replaced {
+                let w = parse_attr_px(doc, node_id, "width")
+                    .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(vw, _)| vw))
+                    .unwrap_or_else(|| Fx::from_int(100));
+                Some(w + style.h_pad_border())
+            } else {
+                None
+            }
+        });
 
     let min_w =
         resolve_size(style.min_width, Some(avail_w)).map(|w| to_border_box_w_style(w, style));
@@ -242,22 +286,43 @@ fn layout_node(
     let cw = (border_w - style.h_pad_border()).max(Fx::ZERO);
 
     let spec_h = forced_h
-        .or_else(|| resolve_size(style.height, avail_h).map(|h| to_border_box_h_style(h, style)));
+        .or_else(|| resolve_size(style.height, avail_h).map(|h| to_border_box_h_style(h, style)))
+        .or_else(|| {
+            if is_replaced {
+                let h = parse_attr_px(doc, node_id, "height")
+                    .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(_, vh)| vh))
+                    .unwrap_or_else(|| Fx::from_int(100));
+                Some(h + style.v_pad_border())
+            } else {
+                None
+            }
+        });
     let ch_hint = spec_h.map(|h| (h - style.v_pad_border()).max(Fx::ZERO));
 
-    let (kind, lines, children, content_h) = match style.display {
-        Display::Flex => {
-            let (children, ch) = layout_flex(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
-            (BoxKind::Flex, Vec::new(), children, ch)
-        }
-        Display::Table => {
-            let (children, ch) = layout_table(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
-            (BoxKind::Block, Vec::new(), children, ch)
-        }
-        _ => {
-            let (lines, children, ch) =
-                layout_block_children(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
-            (BoxKind::Block, lines, children, ch)
+    let (kind, lines, children, content_h) = if is_replaced {
+        (
+            BoxKind::Block,
+            Vec::new(),
+            Vec::new(),
+            ch_hint.unwrap_or(Fx::ZERO),
+        )
+    } else {
+        match style.display {
+            Display::Flex => {
+                let (children, ch) =
+                    layout_flex(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
+                (BoxKind::Flex, Vec::new(), children, ch)
+            }
+            Display::Table => {
+                let (children, ch) =
+                    layout_table(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
+                (BoxKind::Block, Vec::new(), children, ch)
+            }
+            _ => {
+                let (lines, children, ch) =
+                    layout_block_children(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
+                (BoxKind::Block, lines, children, ch)
+            }
         }
     };
 
@@ -1101,7 +1166,11 @@ mod tests {
         )
         .unwrap();
         let p = &root.children[0];
-        assert!(p.lines.len() >= 2, "CJK text should wrap into multiple lines, got {}", p.lines.len());
+        assert!(
+            p.lines.len() >= 2,
+            "CJK text should wrap into multiple lines, got {}",
+            p.lines.len()
+        );
     }
 
     #[test]

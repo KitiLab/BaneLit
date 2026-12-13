@@ -6,8 +6,7 @@ use banelit_layout::TextMeasurer;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 static PRIMARY_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter.ttf");
-static MONO_FONT_BYTES: &[u8] =
-    include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+static MONO_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 #[cfg(feature = "cjk")]
 static CJK_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf");
 
@@ -65,6 +64,7 @@ impl Default for EmbeddedFont {
 
 impl EmbeddedFont {
     pub fn new() -> Self {
+        #[allow(unused_mut)]
         let mut faces = vec![
             FontEntry::from_bytes(PRIMARY_FONT_BYTES),
             FontEntry::from_bytes(MONO_FONT_BYTES),
@@ -131,13 +131,7 @@ impl EmbeddedFont {
         out
     }
 
-    fn shape_run(
-        &self,
-        font_idx: usize,
-        slice: &str,
-        font_size: Fx,
-        out: &mut Vec<ShapedGlyph>,
-    ) {
+    fn shape_run(&self, font_idx: usize, slice: &str, font_size: Fx, out: &mut Vec<ShapedGlyph>) {
         let entry = &self.faces[font_idx];
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(slice);
@@ -165,7 +159,10 @@ impl EmbeddedFont {
 
     pub fn rasterize_char(&mut self, ch: char, font_size: Fx) -> &RasterizedGlyph {
         let font_idx = self.resolve_font_for_char(ch);
-        let gid = self.faces[font_idx].face.glyph_index(ch).unwrap_or(GlyphId(0));
+        let gid = self.faces[font_idx]
+            .face
+            .glyph_index(ch)
+            .unwrap_or(GlyphId(0));
         self.rasterize_glyph_id(font_idx, gid, font_size)
     }
 
@@ -448,7 +445,10 @@ mod tests {
         let sz = Fx::from_int(16);
         let wi = font.measure_text("iiii", sz, FontWeight::Normal);
         let ww = font.measure_text("WWWW", sz, FontWeight::Normal);
-        assert!(wi < ww, "proportional i ({wi}) must be narrower than W ({ww})");
+        assert!(
+            wi < ww,
+            "proportional i ({wi}) must be narrower than W ({ww})"
+        );
         let shaped = font.shape_text("Hello", sz);
         assert_eq!(shaped.len(), 5);
         assert_eq!(shaped[0].font_idx, 0);

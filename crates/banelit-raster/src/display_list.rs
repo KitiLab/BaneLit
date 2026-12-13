@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use banelit_core::css::{BorderStyle, ComputedStyle, Edges, Overflow, Visibility};
-use banelit_core::dom::NodeId;
+use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::fx::{Color, Fx};
 use banelit_layout::LayoutBox;
 
 use crate::framebuffer::{ClipRect, Framebuffer};
 use crate::glyph::EmbeddedFont;
+use crate::image::{DecodedImage, blit_image_clipped, decode_image_src};
+use crate::svg::{SvgScene, extract_svg_scene, render_svg_clipped};
 
 #[derive(Debug, Clone)]
 pub enum DisplayItem {
@@ -32,6 +35,20 @@ pub enum DisplayItem {
         text: String,
         font_size: Fx,
         color: Color,
+    },
+    DrawImage {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        image: Arc<DecodedImage>,
+    },
+    DrawSvg {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        scene: SvgScene,
     },
     PushClip(ClipRect),
     PopClip,
@@ -68,7 +85,19 @@ pub fn build_display_list_scaled(
     scale: Fx,
 ) -> DisplayList {
     let mut dl = DisplayList::default();
-    emit_box(styles, root, 0, scroll_offsets, scale, &mut dl);
+    emit_box(None, styles, root, 0, scroll_offsets, scale, &mut dl);
+    dl
+}
+
+pub fn build_display_list_with_doc(
+    doc: &Document,
+    styles: &[ComputedStyle],
+    root: &LayoutBox,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+    scale: Fx,
+) -> DisplayList {
+    let mut dl = DisplayList::default();
+    emit_box(Some(doc), styles, root, 0, scroll_offsets, scale, &mut dl);
     dl
 }
 
@@ -82,6 +111,7 @@ fn scale_px(v: Fx, scale: Fx) -> i32 {
 }
 
 fn emit_box(
+    doc: Option<&Document>,
     styles: &[ComputedStyle],
     b: &LayoutBox,
     parent_scroll_y: i32,
@@ -151,6 +181,43 @@ fn emit_box(
     let child_scroll_y = parent_scroll_y + self_scroll;
     let child_scroll_fx = Fx::from_int(child_scroll_y);
 
+    if visible
+        && let Some(d) = doc
+        && let Some(nid) = b.node
+        && let NodeKind::Element(el) = &d.node(nid).kind
+    {
+        let dx = scale_px(b.content_x(), scale);
+        let dy = scale_px(b.content_y() - scroll_fx, scale);
+        let dw = scale_px(b.content_width(), scale);
+        let dh = scale_px(b.content_height(), scale);
+        if el.tag == "img"
+            && let Some(src) = el.attrs.get("src")
+            && let Some(image) = decode_image_src(src)
+        {
+            dl.items.push(DisplayItem::DrawImage {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                image,
+            });
+        } else if el.tag == "svg" {
+            let scene = extract_svg_scene(
+                d,
+                nid,
+                b.content_width().to_int_round() as f32,
+                b.content_height().to_int_round() as f32,
+            );
+            dl.items.push(DisplayItem::DrawSvg {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                scene,
+            });
+        }
+    }
+
     if visible {
         for line in &b.lines {
             for run in &line.runs {
@@ -173,7 +240,15 @@ fn emit_box(
     }
 
     for child in &b.children {
-        emit_box(styles, child, child_scroll_y, scroll_offsets, scale, dl);
+        emit_box(
+            doc,
+            styles,
+            child,
+            child_scroll_y,
+            scroll_offsets,
+            scale,
+            dl,
+        );
     }
 
     if clipped {
@@ -256,6 +331,12 @@ pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont
                     }
                     pen_x += sg.x_advance;
                 }
+            }
+            DisplayItem::DrawImage { x, y, w, h, image } => {
+                blit_image_clipped(fb, image, *x, *y, *w, *h, clip);
+            }
+            DisplayItem::DrawSvg { x, y, w, h, scene } => {
+                render_svg_clipped(fb, scene, *x, *y, *w, *h, clip);
             }
         }
     }
