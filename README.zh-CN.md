@@ -30,7 +30,7 @@
 - **录制与回放**：所有外部输入（时间、随机数、文件、UI 事件）均通过单一 `Host` trait，实现确定性会话回放。
 - **严格子集，拒绝隐式容错**：不支持的 HTML/CSS 在解析阶段直接报错并给出诊断信息（`file:line:col`、原因、修复建议）。
 
-> **诚实说明**：BaneLit 仍处于**早期阶段**。所有基准测试均在**一台 Intel Mac**（`Core i5-10210U`，macOS 26.7.3）上测得。IME 预编辑/提交为**部分完成**（已接入 `winit`，尚无自动化像素测试），RTL/双向文本排版**缺失**（仅预留接口），**跨系统像素一致性（Linux/Windows）尚未验证**，需等待 CI 通过。详见 [docs/audit.md](docs/audit.md)。
+> **诚实说明**：BaneLit 仍处于**早期阶段**。基准测试在**一台 Intel Mac**（`Core i5-10210U`，macOS 26.7.3）上测得。**无头模式 1x/2x 黄金 PNG 跨系统一致性**（12 张 PNG）已通过 `macos-latest`、`ubuntu-latest` 和 `windows-latest` 的 CI 验证。IME 与 AccessKit 已有自动化单元测试，但真实系统输入法与 VoiceOver 交互尚未测试；RTL/双向文本**缺失**（仅预留接口）。详见 [docs/audit.md](docs/audit.md)。
 
 ---
 

@@ -28,7 +28,7 @@
 - **녹화 및 재생**: 모든 외부 입력은 단일 `Host` 트레이트를 통과합니다.
 - **엄격한 서브셋**: 지원되지 않는 HTML/CSS는 파싱 시 진단 메시지와 함께 거부됩니다.
 
-> **현재 상태**: BaneLit은 **초기 단계**입니다. 벤치마크는 **Intel Mac 1대**(`Core i5-10210U`, macOS 26.7.3)에서 측정되었습니다. IME는 **부분 구현**(자동 픽셀 테스트 없음), RTL/양방향 텍스트는 **미구현**(인터페이스 예약), **Linux/Windows 간 픽셀 동일성은 CI 통과 전까지 미검증**입니다. 자세한 내용은 [docs/audit.md](docs/audit.md)를 확인하세요.
+> **현재 상태**: BaneLit은 **초기 단계**입니다. 벤치마크는 **Intel Mac 1대**(`Core i5-10210U`, macOS 26.7.3)에서 측정되었습니다. **헤드리스 1x/2x 골든 PNG 크로스 OS 동일성**(12장)은 `macos-latest`, `ubuntu-latest`, `windows-latest` CI로 검증되었습니다. IME 및 AccessKit 자동 테스트가 있으나 실제 OS 입력기 및 VoiceOver 대화형 테스트는 미검증이며 RTL/양방향 텍스트는 **미구현**입니다. 자세한 내용은 [docs/audit.md](docs/audit.md)를 확인하세요.
 
 ---
 

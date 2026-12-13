@@ -28,7 +28,7 @@
 - **Grabación y reproducción**: Todas las entradas externas pasan por un único trait `Host`.
 - **Subconjunto estricto**: El HTML/CSS no soportado se rechaza en el análisis con un diagnóstico claro.
 
-> **Estado honesto**: BaneLit está en **etapa temprana**. Todas las mediciones se realizaron en **un solo Mac Intel** (`Core i5-10210U`, macOS 26.7.3). IME es **parcial** (sin prueba automática de píxeles), RTL/bidi **falta** (interfaz reservada) y la **identidad de píxeles entre SO (Linux/Windows) no está verificada** hasta que pase CI. Ver [docs/audit.md](docs/audit.md).
+> **Estado honesto**: BaneLit está en **etapa temprana**. Las mediciones se realizaron en **un Mac Intel** (`Core i5-10210U`, macOS 26.7.3). La **identidad de PNG dorados 1x/2x entre SO** (12 PNG) está **verificada por CI** en `macos-latest`, `ubuntu-latest` y `windows-latest`. IME y AccessKit tienen pruebas automatizadas, pero las pruebas interactivas con IME real y VoiceOver no están verificadas; RTL/bidi **falta**. Ver [docs/audit.md](docs/audit.md).
 
 ---
 

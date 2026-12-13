@@ -28,7 +28,7 @@
 - **記録と再生**：すべての外部入力は単一の `Host` トレイトを通過します。
 - **厳格なサブセット**：非対応の HTML/CSS は診断情報付きで拒否されます。
 
-> **現在の状況（正直な報告）**：BaneLit は**初期段階**です。ベンチマークは **1台の Intel Mac**（`Core i5-10210U`、macOS 26.7.3）で計測しました。IME は**部分的**（自動ピクセルテストなし）、RTL/双方向テキストは**未実装**（インターフェースのみ予約）、**Linux/Windows 間のピクセル同一性は CI 通過まで未検証**です。詳細は [docs/audit.md](docs/audit.md) を参照してください。
+> **現在の状況（正直な報告）**：BaneLit は**初期段階**です。ベンチマークは **1台の Intel Mac**（`Core i5-10210U`、macOS 26.7.3）で計測しました。**ヘッドレス 1x/2x ゴールデン PNG のクロス OS 同一性**（12枚）は `macos-latest`、`ubuntu-latest`、`windows-latest` の CI で検証済みです。IME と AccessKit は自動テスト済みですが、実機 IME・VoiceOver の対話テストは未検証、RTL/双方向テキストは**未実装**です。詳細は [docs/audit.md](docs/audit.md) を参照してください。
 
 ---
 

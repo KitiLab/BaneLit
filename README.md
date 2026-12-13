@@ -28,7 +28,7 @@ Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that 
 - **Record & replay**: Every external input (time, randomness, files, UI events) passes through one `Host` trait for deterministic session replay.
 - **Strict subset, zero silent slop**: Unsupported HTML/CSS is rejected at parse time with a diagnostic (`file:line:col`, reason, suggested fix).
 
-> **Honest status**: BaneLit is **early stage**. All benchmarks were measured on **one Intel Mac** (`Core i5-10210U`, macOS 26.7.3). IME preedit/commit is **partial** (wired to `winit` without an automated pixel test), RTL/bidi text shaping is **missing** (interface reserved), and **cross-OS pixel identity (Linux/Windows) is unverified** until CI passes. See [docs/audit.md](docs/audit.md).
+> **Honest status**: BaneLit is **early stage**. Benchmarks were measured on **one Intel Mac** (`Core i5-10210U`, macOS 26.7.3). Cross-OS **headless 1x/2x golden PNG identity** (12 PNGs across all supported HTML/CSS elements/properties) is **verified by CI** on `macos-latest`, `ubuntu-latest`, and `windows-latest`. IME preedit/commit + cursor area has automated pixel tests, while live OS input-method and VoiceOver (AccessKit) interactive testing are **unverified**. RTL/bidi text shaping is **missing** (interface reserved). See [docs/audit.md](docs/audit.md).
 
 ---
 
@@ -154,7 +154,7 @@ flowchart LR
 
 | Runtime | Renderer | Bundle Size | Memory (Notes) | Cross-OS Pixel Identity | License |
 |---|---|---:|---:|---|---|
-| **BaneLit** | Own integer Rust rasterizer | **1.61 MB** | **25.0 MB** | Designed in (unverified on Linux/Win) | MIT OR Apache-2.0 |
+| **BaneLit** | Own integer Rust rasterizer | **1.61 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
 | **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 59.4 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
 | **Electron** | Bundled Chromium + Node.js | 248.74 MB | 96.0 MB | High (Chromium) | MIT |
 | **Sciter** | Own C++ engine | ~5–10 MB | ~20–40 MB | High | Proprietary / Commercial |
