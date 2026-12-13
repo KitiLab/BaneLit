@@ -201,6 +201,7 @@ fn cmd_run(args: &[String]) {
     }
 
     if headless {
+        app.render_if_needed();
         if let Some(out) = out_png {
             app.fb.write_png(&out).unwrap_or_else(|e| {
                 eprintln!("error writing {out:?}: {e}");
