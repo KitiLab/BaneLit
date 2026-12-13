@@ -2,9 +2,9 @@
 
 ## Allowed Crates (per master prompt)
 - Windowing & pixel presentation: `winit`, `softbuffer` (or minimal platform wrapper).
-- Font parsing & shaping: `ttf-parser` (outline reading), `rustybuzz` (if needed for shaping; ASCII/Latin kerning via `ttf-parser` initially).
+- Font parsing & shaping: `ttf-parser` (outline reading), `rustybuzz` (OpenType shaping with integer/fixed-point advances).
 - JS engine: `rquickjs` (or `quickjs_runtime` / `libquickjs-sys` behind `JsEngine` trait).
-- PNG encoding: `png` crate.
+- Image decoding/encoding: `png` crate (PNG encode/decode), `zune-jpeg` (pure-Rust JPEG decode).
 - Accessibility OS bridge: `accesskit` + `accesskit_winit` (bridges `A11yNode` to macOS NSAccessibility/VoiceOver, Windows UIA, and Linux AT-SPI).
 - Any additional crate must be justified here before adding to `Cargo.toml`.
 

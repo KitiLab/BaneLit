@@ -1,6 +1,8 @@
 pub mod display_list;
 pub mod framebuffer;
 pub mod glyph;
+pub mod image;
+pub mod svg;
 
 use banelit_core::css::{InteractionState, cascade, parse_css};
 use banelit_core::fx::{Color, Fx};
@@ -10,7 +12,7 @@ use banelit_layout::layout_document;
 
 pub use display_list::{
     DisplayItem, DisplayList, build_display_list, build_display_list_scaled,
-    build_display_list_with_scroll, rasterize,
+    build_display_list_with_doc, build_display_list_with_scroll, rasterize,
 };
 pub use framebuffer::{ClipRect, Framebuffer};
 pub use glyph::{EmbeddedFont, RasterizedGlyph};
@@ -40,8 +42,13 @@ pub fn render_html_scaled(
     let log_w = Fx::from_int(width as i32).div_fx(scale);
     let log_h = Fx::from_int(height as i32).div_fx(scale);
     if let Some(root) = layout_document(&doc, &styles, log_w, log_h, &font) {
-        let dl =
-            build_display_list_scaled(&styles, &root, &std::collections::BTreeMap::new(), scale);
+        let dl = build_display_list_with_doc(
+            &doc,
+            &styles,
+            &root,
+            &std::collections::BTreeMap::new(),
+            scale,
+        );
         rasterize(&dl, &mut fb, &mut font);
     }
     Ok(fb)

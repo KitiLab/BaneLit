@@ -6,9 +6,10 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Document: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<body>`.
 - Block/Container: `<div>`, `<section>`, `<header>`, `<footer >`, `<main>`, `<nav>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`.
 - Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`.
+- Media & Vector (v0.2): `<img>` (`src`, `alt`, `width`, `height` — PNG/JPEG), `<svg>` (`viewBox`, `width`, `height`), `<rect>` (`x`, `y`, `width`, `height`, `rx`, `fill`, `stroke`, `stroke-width`), `<circle>` (`cx`, `cy`, `r`, `fill`, `stroke`, `stroke-width`), `<line>` (`x1`, `y1`, `x2`, `y2`, `stroke`, `stroke-width`), `<path>` (`d` with `M/L/H/V/Q/C/Z`, `fill`, `stroke`, `stroke-width`).
 - Interactive/Controls: `<button>`, `<input>` (`type="text"`), `<textarea>`, `<dialog>`.
 - Data/M5: `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
-- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `value`, `placeholder`, `disabled`, `open`, `role`, `aria-label`, `data-*`.
+- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `value`, `placeholder`, `disabled`, `open`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
 - Entities: `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`.
 
 ## CSS Subset

@@ -11,7 +11,7 @@ use banelit_core::html::parse_html;
 use banelit_diag::Result;
 use banelit_layout::{LayoutBox, layout_document};
 use banelit_raster::{
-    DisplayItem, EmbeddedFont, Framebuffer, build_display_list_scaled, rasterize,
+    DisplayItem, EmbeddedFont, Framebuffer, build_display_list_with_doc, rasterize,
 };
 use banelit_script::{JsEngine, QuickJsEngine, ScriptState};
 
@@ -181,8 +181,13 @@ impl BaneLitApp {
         }
         if let Some(root) = self.layout.take() {
             let paint_scrolls = self.paint_scroll_map();
-            let mut dl =
-                build_display_list_scaled(&self.styles, &root, &paint_scrolls, self.scale_factor);
+            let mut dl = build_display_list_with_doc(
+                &self.state.doc,
+                &self.styles,
+                &root,
+                &paint_scrolls,
+                self.scale_factor,
+            );
             // Apply viewport scroll offset (scaled to physical pixels)
             if self.scroll_y != 0 {
                 let phys_sy = Fx::from_int(self.scroll_y)
@@ -192,7 +197,9 @@ impl BaneLitApp {
                     match item {
                         DisplayItem::FillRect { y, .. }
                         | DisplayItem::StrokeBorder { y, .. }
-                        | DisplayItem::DrawText { y, .. } => *y -= phys_sy,
+                        | DisplayItem::DrawText { y, .. }
+                        | DisplayItem::DrawImage { y, .. }
+                        | DisplayItem::DrawSvg { y, .. } => *y -= phys_sy,
                         DisplayItem::PushClip(c) => c.y -= phys_sy,
                         DisplayItem::PopClip => {}
                     }

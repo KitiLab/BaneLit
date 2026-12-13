@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+cjk = []
+
 [dependencies]
 banelit-core = { path = "../banelit-core" }
 banelit-diag = { path = "../banelit-diag" }
 banelit-layout = { path = "../banelit-layout" }
 png = "0.17"
+rustybuzz = "0.20"
 ttf-parser = "0.25"
+zune-jpeg = "0.4"
