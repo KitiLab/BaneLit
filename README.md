@@ -23,7 +23,7 @@
 
 Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that vary across platforms. BaneLit takes a different path:
 
-- **One small executable (~1.72 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
+- **One small executable (~3.12 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
 - **Deterministic by design**: 26.6 fixed-point layout (`Fx`), integer-only Rust sRGB rasterizer, and an embedded open-source font (`JetBrainsMono-Regular.ttf`). No floats affect pixel output.
 - **Record & replay**: Every external input (time, randomness, files, UI events) passes through one `Host` trait for deterministic session replay.
 - **Strict subset, zero silent slop**: Unsupported HTML/CSS is rejected at parse time with a diagnostic (`file:line:col`, reason, suggested fix).
@@ -117,16 +117,16 @@ flowchart LR
 ## Benchmarks (Notes App, macOS)
 
 - **Machine**: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz, macOS 26.7.3 (`x86_64`), `1280x720` `.app` bundles.
-- **Versions**: BaneLit `0.1.0` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
+- **Versions**: BaneLit `0.2.0` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
 - **Method**: Release builds, 10 runs in alternating order, external `Popen` to `NOTES_VISIBLE` after first painted frame, `footprint` summed across all spawned processes ([bench/REPORT.md](bench/REPORT.md)).
 
 | Metric | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app Bundle Size** | **1.72 MB** | 4.01 MB | 248.74 MB |
-| **First Launch (Run 1)** | **295.59 ms** | 944.48 ms | 893.19 ms |
-| **Repeat Launch (Runs 2–10 median)** | **285.16 ms** `[279.44..321.53]` | 760.49 ms `[730.00..851.88]` | 716.00 ms `[704.49..852.12]` |
-| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..25.0]` | 57.0 MB `[54.1..66.5]` | 96.0 MB `[96.0..96.0]` |
-| **Idle CPU (5s settled)** | **0.00%** `[0.00..2.80]` | 0.40% `[0.20..0.80]` | 0.20% `[0.20..0.60]` |
+| **.app Bundle Size** | **3.12 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **470.80 ms** | 2843.89 ms | 1529.51 ms |
+| **Repeat Launch (Runs 2–10 median)** | **282.60 ms** `[271.47..455.08]` | 922.36 ms `[726.59..1675.06]` | 919.39 ms `[723.74..1216.67]` |
+| **Memory Footprint (All Processes)** | **26.5 MB** `[25.0..28.0]` | 58.2 MB `[53.5..68.3]` | 96.0 MB `[95.0..99.0]` |
+| **Idle CPU (5s settled)** | **0.00%** `[0.00..0.60]` | 0.40% `[0.20..7.60]` | 0.20% `[0.00..1.20]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
@@ -135,7 +135,7 @@ flowchart LR
 
 ### Limits of These Benchmarks
 - Single Intel Mac only; ARM64 Macs, Linux, and Windows are not yet measured.
-- `BaneLitNotes.app` repeat cold start (`285.16 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
+- `BaneLitNotes.app` repeat cold start (`282.60 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
 - `TauriNotes.app` omitted `.icns` (`4.01 MB` binary + `Info.plist`).
 - BaneLit ran 10,000-row virtualized scroll at `p99 = 2.33 ms` (`dom_nodes=65`, `laid_out_boxes=31`, `painted_rows=30`) via `banelit bench-rows 10000`.
 
@@ -143,7 +143,7 @@ flowchart LR
 
 ## Supported HTML & CSS Subset
 
-- **HTML**: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<script>`, `<body>`, `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<p>`, `<h1>`–`<h6>`, `<ul>`, `<ol>`, `<li>`, `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`, `<button>`, `<input>`, `<textarea>`, `<dialog>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
+- **HTML**: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<script>`, `<body>`, `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<p>`, `<h1>`–`<h6>`, `<ul>`, `<ol>`, `<li>`, `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`, `<img>`, `<svg>`, `<rect>`, `<circle>`, `<line>`, `<path>`, `<button>`, `<input>`, `<textarea>`, `<dialog>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
 - **Selectors**: `*`, type, `.class`, `#id`, `A B`, `A > B`, `A, B`, `:hover`, `:focus`, `:active`, `:disabled`.
 - **Layout & Visual**: `display` (`block`, `inline`, `flex`, `table`, `table-row`, `table-cell`, `none`), `box-sizing`, `width`/`height`/`min-*`/`max-*` (`px`, `%`, `auto`), `margin`, `padding`, `border`, `border-radius`, `flex-direction`, `justify-content`, `align-items`, `flex-grow`/`shrink`/`basis`, `gap`, `overflow` (`visible`, `hidden`, `scroll`), `visibility`, `background-color`, `color`, `opacity`, `font-size`, `font-weight`, `line-height`, `text-align`.
 - Inline `style="..."` attributes are rejected; use `<style>`. Full spec: [docs/subset-spec.md](docs/subset-spec.md).
@@ -154,8 +154,8 @@ flowchart LR
 
 | Runtime | Renderer | Bundle Size | Memory (Notes) | Cross-OS Pixel Identity | License |
 |---|---|---:|---:|---|---|
-| **BaneLit** | Own integer Rust rasterizer | **1.72 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
-| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 59.4 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
+| **BaneLit** | Own integer Rust rasterizer | **3.12 MB** | **26.5 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
+| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 58.2 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
 | **Electron** | Bundled Chromium + Node.js | 248.74 MB | 96.0 MB | High (Chromium) | MIT |
 | **Sciter** | Own C++ engine | ~5–10 MB | ~20–40 MB | High | Proprietary / Commercial |
 | **Blitz** | `stylo` + `taffy` + `vello`/`anyrender` | Varies | Varies | Depends on backend | MIT OR Apache-2.0 |
