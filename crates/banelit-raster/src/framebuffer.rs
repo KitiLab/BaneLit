@@ -44,6 +44,15 @@ impl Framebuffer {
         }
     }
 
+    pub fn new_white(width: u32, height: u32) -> Self {
+        let len = (width as usize) * (height as usize) * 4;
+        Self {
+            width,
+            height,
+            pixels: vec![255; len],
+        }
+    }
+
     pub fn clear(&mut self, color: Color) {
         for px in self.pixels.as_chunks_mut::<4>().0 {
             px[0] = color.r;

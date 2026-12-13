@@ -32,10 +32,12 @@ pub struct BaneLitApp {
     pub editors: BTreeMap<NodeId, TextEditor>,
     pub clipboard: String,
     pub ime_preedit: String,
+    pub ime_cursor_rect: Option<(i32, i32, i32, i32)>,
     pub scale_factor: Fx,
     pub permissions: banelit_core::permissions::PermissionPolicy,
     pub recorded_events: Vec<UiEvent>,
     active_scrollbar: Option<(NodeId, i32)>,
+    first_paint_done: bool,
     dirty_layout: bool,
     dirty_paint: bool,
 }
@@ -98,16 +100,18 @@ impl BaneLitApp {
             interaction: InteractionState::default(),
             layout: None,
             font: EmbeddedFont::new(),
-            fb: Framebuffer::new(width, height),
+            fb: Framebuffer::new_white(width, height),
             scroll_y: 0,
             last_cursor: (0, 0),
             editors: BTreeMap::new(),
             clipboard: String::new(),
             ime_preedit: String::new(),
+            ime_cursor_rect: None,
             scale_factor: Fx::ONE,
             permissions: banelit_core::permissions::PermissionPolicy::standard_app(),
             recorded_events: Vec::new(),
             active_scrollbar: None,
+            first_paint_done: false,
             dirty_layout: true,
             dirty_paint: true,
         };
@@ -167,7 +171,14 @@ impl BaneLitApp {
         if !self.dirty_paint {
             return false;
         }
-        self.fb.clear(Color::WHITE);
+        if self.dirty_paint {
+            // Skip redundant clear if framebuffer was just initialized white and never painted yet
+            if !self.first_paint_done {
+                self.first_paint_done = true;
+            } else {
+                self.fb.clear(Color::WHITE);
+            }
+        }
         if let Some(root) = self.layout.take() {
             let paint_scrolls = self.paint_scroll_map();
             let mut dl =
@@ -534,6 +545,7 @@ impl BaneLitApp {
 
             // Caret
             if focused {
+                self.ime_cursor_rect = Some((caret_pos.0, caret_pos.1, 2, lh));
                 self.fb
                     .fill_rect_clipped(caret_pos.0, caret_pos.1, 2, lh, Color::BLACK, clip);
             }

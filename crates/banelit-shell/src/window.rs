@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -22,6 +22,7 @@ struct ShellRunner {
     record_path: Option<PathBuf>,
     title: String,
     launched_at: Instant,
+    t_resumed: Option<f64>,
     printed_startup: bool,
     surface_size: (u32, u32),
 }
@@ -55,8 +56,9 @@ impl ShellRunner {
                 self.printed_startup = true;
                 if std::env::var_os("BANELIT_BENCH_STARTUP").is_some() {
                     eprintln!(
-                        "NOTES_VISIBLE startup_ms={:.2}",
-                        self.launched_at.elapsed().as_secs_f64() * 1000.0
+                        "NOTES_VISIBLE startup_ms={:.2} resumed_ms={:.2}",
+                        self.launched_at.elapsed().as_secs_f64() * 1000.0,
+                        self.t_resumed.unwrap_or(0.0)
                     );
                 }
             }
@@ -67,21 +69,36 @@ impl ShellRunner {
 impl ApplicationHandler for ShellRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
+            self.t_resumed = Some(self.launched_at.elapsed().as_secs_f64() * 1000.0);
+            let t_win = Instant::now();
             let attrs = Window::default_attributes()
                 .with_title(&self.title)
                 .with_inner_size(LogicalSize::new(self.app.fb.width, self.app.fb.height));
             let win = Rc::new(event_loop.create_window(attrs).expect("create window"));
-            win.set_ime_allowed(true);
+            let win_ms = t_win.elapsed().as_secs_f64() * 1000.0;
+            let t_sb = Instant::now();
+            let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
+            let surface = softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface");
+            let sb_ms = t_sb.elapsed().as_secs_f64() * 1000.0;
             let sf = (win.scale_factor() * 64.0).round() as i32;
             if sf >= 64 && sf != self.app.scale_factor.raw() {
                 self.app
                     .handle_event(UiEvent::SetScaleFactor { raw_fx: sf });
             }
-            let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
-            let surface = softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface");
             self.window = Some(win);
             self.surface = Some(surface);
+            let t_pres = Instant::now();
             self.present();
+            let pres_ms = t_pres.elapsed().as_secs_f64() * 1000.0;
+            if let Some(w) = &self.window {
+                w.set_ime_allowed(true);
+                if let Some((cx, cy, cw, ch)) = self.app.ime_cursor_rect {
+                    w.set_ime_cursor_area(PhysicalPosition::new(cx, cy), PhysicalSize::new(cw, ch));
+                }
+            }
+            if std::env::var_os("BANELIT_BENCH_STARTUP").is_some() {
+                eprintln!("stages win_ms={win_ms:.2} sb_ms={sb_ms:.2} present_ms={pres_ms:.2}");
+            }
         }
     }
 
@@ -243,6 +260,12 @@ impl ApplicationHandler for ShellRunner {
                 if let Some(ev) = ui_ev {
                     self.app.handle_event(ev);
                     if let Some(w) = &self.window {
+                        if let Some((cx, cy, cw, ch)) = self.app.ime_cursor_rect {
+                            w.set_ime_cursor_area(
+                                PhysicalPosition::new(cx, cy),
+                                PhysicalSize::new(cw, ch),
+                            );
+                        }
                         w.request_redraw();
                     }
                 }
@@ -268,6 +291,7 @@ pub fn run_window(
         record_path,
         title: title.to_string(),
         launched_at: Instant::now(),
+        t_resumed: None,
         printed_startup: false,
         surface_size: (0, 0),
     };

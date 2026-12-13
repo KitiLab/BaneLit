@@ -268,3 +268,51 @@ document.getElementById("btn").addEventListener("click", () => {
         let _ = fs::remove_file(&storage);
     }
 }
+
+#[test]
+fn ime_preedit_and_commit_renders_underline_and_commits_text() {
+    let html = r#"<!DOCTYPE html>
+<html>
+<head>
+<style>
+.inp { display: block; width: 300px; height: 32px; padding: 4px; border: 1px solid #000; font-size: 16px; }
+</style>
+</head>
+<body>
+  <input id="box" class="inp" type="text" value="" />
+</body>
+</html>"#;
+    let storage = std::env::temp_dir().join("banelit_ime_test.tsv");
+    let _ = fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "ime.html",
+        html,
+        storage.clone(),
+        400,
+        100,
+        Box::new(NativeHost::new(1)),
+    )
+    .unwrap();
+
+    app.handle_event(UiEvent::Click { x: 20, y: 15 });
+    app.render_if_needed();
+    let baseline = app.fb.pixels.clone();
+
+    // Preedit draws underlined text without committing value yet
+    app.handle_event(UiEvent::ImePreedit {
+        text: "nihon".to_string(),
+    });
+    app.render_if_needed();
+    assert_ne!(app.fb.pixels, baseline, "preedit must paint pixels");
+    let box_id = app.state.doc.get_element_by_id("box").unwrap();
+    assert_eq!(app.state.doc.get_attribute(box_id, "value"), Some(""));
+
+    // Commit inserts text and clears preedit
+    app.handle_event(UiEvent::ImeCommit {
+        text: "cafe".to_string(),
+    });
+    app.render_if_needed();
+    assert_eq!(app.state.doc.get_attribute(box_id, "value"), Some("cafe"));
+    assert!(app.ime_preedit.is_empty());
+    let _ = fs::remove_file(&storage);
+}
