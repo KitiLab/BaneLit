@@ -5,6 +5,7 @@
 - Font parsing & shaping: `ttf-parser` (outline reading), `rustybuzz` (if needed for shaping; ASCII/Latin kerning via `ttf-parser` initially).
 - JS engine: `rquickjs` (or `quickjs_runtime` / `libquickjs-sys` behind `JsEngine` trait).
 - PNG encoding: `png` crate.
+- Accessibility OS bridge: `accesskit` + `accesskit_winit` (bridges `A11yNode` to macOS NSAccessibility/VoiceOver, Windows UIA, and Linux AT-SPI).
 - Any additional crate must be justified here before adding to `Cargo.toml`.
 
 ## Workspace Structure

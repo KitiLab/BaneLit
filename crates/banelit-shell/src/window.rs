@@ -3,13 +3,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use accesskit_winit::Adapter;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+use crate::a11y_bridge::build_accesskit_tree_update;
 use crate::app::BaneLitApp;
 use crate::events::{SpecialKey, UiEvent, save_events};
 
@@ -17,6 +19,8 @@ struct ShellRunner {
     app: BaneLitApp,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    a11y: Option<Adapter>,
+    proxy: EventLoopProxy<accesskit_winit::Event>,
     modifiers: ModifiersState,
     cursor_pos: (i32, i32),
     record_path: Option<PathBuf>,
@@ -66,15 +70,18 @@ impl ShellRunner {
     }
 }
 
-impl ApplicationHandler for ShellRunner {
+impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             self.t_resumed = Some(self.launched_at.elapsed().as_secs_f64() * 1000.0);
             let t_win = Instant::now();
             let attrs = Window::default_attributes()
                 .with_title(&self.title)
+                .with_visible(false)
                 .with_inner_size(LogicalSize::new(self.app.fb.width, self.app.fb.height));
             let win = Rc::new(event_loop.create_window(attrs).expect("create window"));
+            let adapter = Adapter::with_event_loop_proxy(&win, self.proxy.clone());
+            win.set_visible(true);
             let win_ms = t_win.elapsed().as_secs_f64() * 1000.0;
             let t_sb = Instant::now();
             let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
@@ -87,6 +94,7 @@ impl ApplicationHandler for ShellRunner {
             }
             self.window = Some(win);
             self.surface = Some(surface);
+            self.a11y = Some(adapter);
             let t_pres = Instant::now();
             self.present();
             let pres_ms = t_pres.elapsed().as_secs_f64() * 1000.0;
@@ -102,7 +110,39 @@ impl ApplicationHandler for ShellRunner {
         }
     }
 
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: accesskit_winit::Event) {
+        match event.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                if let Some(adapter) = &mut self.a11y {
+                    let doc = &self.app.state.doc;
+                    let layout = self.app.layout.as_ref();
+                    let focus = self.app.interaction.focused;
+                    adapter.update_if_active(|| build_accesskit_tree_update(doc, layout, focus));
+                }
+            }
+            accesskit_winit::WindowEvent::ActionRequested(req) => {
+                let nid = banelit_core::dom::NodeId(req.target.0 as usize);
+                if req.action == accesskit::Action::Focus {
+                    self.app.interaction.focused = Some(nid);
+                } else if req.action == accesskit::Action::Click {
+                    let _ = self
+                        .app
+                        .js
+                        .dispatch_event(nid, "click", &mut self.app.state);
+                    self.app.relayout_if_needed();
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                }
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let (Some(w), Some(adapter)) = (&self.window, &mut self.a11y) {
+            adapter.process_event(w, &event);
+        }
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(path) = &self.record_path {
@@ -280,12 +320,17 @@ pub fn run_window(
     title: &str,
     record_path: Option<PathBuf>,
 ) -> Result<(), String> {
-    let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
+    let event_loop = EventLoop::<accesskit_winit::Event>::with_user_event()
+        .build()
+        .map_err(|e| format!("event loop: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
     let mut runner = ShellRunner {
         app,
         window: None,
         surface: None,
+        a11y: None,
+        proxy,
         modifiers: ModifiersState::default(),
         cursor_pos: (0, 0),
         record_path,

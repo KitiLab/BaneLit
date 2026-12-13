@@ -10,5 +10,7 @@ banelit-diag = { path = "../banelit-diag" }
 banelit-layout = { path = "../banelit-layout" }
 banelit-raster = { path = "../banelit-raster" }
 banelit-script = { path = "../banelit-script" }
+accesskit = "0.17"
+accesskit_winit = "0.23"
 softbuffer = "0.4"
 winit = "0.30"

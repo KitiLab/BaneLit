@@ -1,3 +1,4 @@
+pub mod a11y_bridge;
 pub mod app;
 pub mod editor;
 pub mod events;
