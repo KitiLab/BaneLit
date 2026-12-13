@@ -132,3 +132,55 @@ pub fn load_events(path: &Path) -> io::Result<Vec<UiEvent>> {
     }
     Ok(out)
 }
+
+/// Redact typed/IME text for crash-replay logs while preserving event shape and lengths.
+pub fn redact_event(ev: &UiEvent) -> UiEvent {
+    match ev {
+        UiEvent::KeyChar { .. } => UiEvent::KeyChar { ch: '*' },
+        UiEvent::ImePreedit { text } => UiEvent::ImePreedit {
+            text: "*".repeat(text.chars().count()),
+        },
+        UiEvent::ImeCommit { text } => UiEvent::ImeCommit {
+            text: "*".repeat(text.chars().count()),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Save UI events with all typed and IME text replaced by `*`.
+pub fn save_events_redacted(path: &Path, events: &[UiEvent]) -> io::Result<()> {
+    let redacted: Vec<UiEvent> = events.iter().map(redact_event).collect();
+    save_events(path, &redacted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacted_trace_masks_text_and_roundtrips() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("banelit_redacted_trace_test.log");
+        let events = vec![
+            UiEvent::Click { x: 10, y: 20 },
+            UiEvent::KeyChar { ch: 'S' },
+            UiEvent::ImeCommit {
+                text: "secret".into(),
+            },
+        ];
+        save_events_redacted(&path, &events).unwrap();
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(!content.contains("secret"));
+        assert!(!content.contains(&format!("char {}", 'S' as u32)));
+        let loaded = load_events(&path).unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[1], UiEvent::KeyChar { ch: '*' });
+        assert_eq!(
+            loaded[2],
+            UiEvent::ImeCommit {
+                text: "******".into()
+            }
+        );
+        let _ = fs::remove_file(&path);
+    }
+}

@@ -6,5 +6,7 @@ pub mod window;
 
 pub use app::BaneLitApp;
 pub use editor::TextEditor;
-pub use events::{SpecialKey, UiEvent, load_events, save_events};
+pub use events::{
+    SpecialKey, UiEvent, load_events, redact_event, save_events, save_events_redacted,
+};
 pub use window::run_window;

@@ -1098,6 +1098,68 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
     }
 }
 
+/// Return all `(selector, specificity)` pairs matching `node_id` in cascade order.
+pub fn matched_rules(
+    doc: &Document,
+    node_id: NodeId,
+    sheets: &[Stylesheet],
+    state: &InteractionState,
+) -> Vec<(String, Specificity)> {
+    let mut out = Vec::new();
+    for sheet in sheets {
+        for rule in &sheet.rules {
+            for sel in &rule.selectors {
+                if matches_complex(doc, node_id, sel, state) {
+                    out.push((sel.to_selector_string(), sel.specificity()));
+                }
+            }
+        }
+    }
+    out
+}
+
+impl CompoundSelector {
+    fn to_selector_string(&self) -> String {
+        let mut s = String::new();
+        if self.universal {
+            s.push('*');
+        } else if let Some(t) = &self.tag {
+            s.push_str(t);
+        }
+        if let Some(id) = &self.id {
+            s.push('#');
+            s.push_str(id);
+        }
+        for c in &self.classes {
+            s.push('.');
+            s.push_str(c);
+        }
+        for p in &self.pseudos {
+            s.push_str(match p {
+                PseudoClass::Hover => ":hover",
+                PseudoClass::Focus => ":focus",
+                PseudoClass::Active => ":active",
+                PseudoClass::Disabled => ":disabled",
+            });
+        }
+        s
+    }
+}
+
+impl ComplexSelector {
+    pub fn to_selector_string(&self) -> String {
+        let mut s = self.head.to_selector_string();
+        for (comb, comp) in &self.tail {
+            match comb {
+                Combinator::Descendant => s.push(' '),
+                Combinator::Child => s.push_str(" > "),
+            }
+            s.push_str(&comp.to_selector_string());
+        }
+        s
+    }
+}
+
 /// Compute styles for the entire document.
 pub fn cascade(
     doc: &Document,
@@ -1229,5 +1291,21 @@ mod tests {
     fn rejects_unsupported_property() {
         let err = parse_css("t.css", "div { float: left; }", 1).unwrap_err();
         assert!(err.reason.contains("unsupported CSS property"));
+    }
+
+    #[test]
+    fn matched_rules_reports_selectors_and_specificity() {
+        let doc = parse_html(
+            "t.html",
+            "<html><head><style>div.card { padding: 8px; } #main { color: black; }</style></head><body><div id=\"main\" class=\"card\">x</div></body></html>",
+        )
+        .unwrap();
+        let sheet = parse_css("t.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+        let main = doc.get_element_by_id("main").unwrap();
+        let rules = matched_rules(&doc, main, &[sheet], &InteractionState::default());
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].0, "div.card");
+        assert_eq!(rules[1].0, "#main");
+        assert!(rules[1].1 > rules[0].1);
     }
 }
