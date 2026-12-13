@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 banelit-core = { path = "../crates/banelit-core" }
+banelit-script = { path = "../crates/banelit-script" }
 
 [[bin]]
 name = "fuzz_html"
@@ -19,4 +20,9 @@ doc = false
 [[bin]]
 name = "fuzz_css"
 path = "fuzz_targets/fuzz_css.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_js"
+path = "fuzz_targets/fuzz_js.rs"
 doc = false

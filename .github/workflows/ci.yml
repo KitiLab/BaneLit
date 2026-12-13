@@ -28,3 +28,13 @@ jobs:
       - run: cargo test
       - run: go test ./...
         working-directory: tools
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo fuzz run fuzz_html -- -max_total_time=15
+      - run: cargo fuzz run fuzz_css -- -max_total_time=15
+      - run: cargo fuzz run fuzz_js -- -max_total_time=15
