@@ -8,6 +8,9 @@ license.workspace = true
 name = "banelit"
 path = "src/main.rs"
 
+[features]
+cjk = ["banelit-raster/cjk", "banelit-shell/cjk"]
+
 [dependencies]
 banelit-core = { path = "../banelit-core" }
 banelit-diag = { path = "../banelit-diag" }

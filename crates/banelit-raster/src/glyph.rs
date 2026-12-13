@@ -5,7 +5,11 @@ use banelit_core::fx::Fx;
 use banelit_layout::TextMeasurer;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-static FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+static PRIMARY_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter.ttf");
+static MONO_FONT_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+#[cfg(feature = "cjk")]
+static CJK_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf");
 
 /// Rasterized glyph bitmap with 8-bit grayscale coverage (0..255).
 #[derive(Debug, Clone)]
@@ -18,11 +22,39 @@ pub struct RasterizedGlyph {
     pub alpha: Vec<u8>,
 }
 
-/// Embedded TTF font with integer-only glyph outline rasterizer and cache.
-pub struct EmbeddedFont {
+/// Shaped glyph output from rustybuzz in 26.6 fixed-point coordinates.
+#[derive(Debug, Clone, Copy)]
+pub struct ShapedGlyph {
+    pub font_idx: usize,
+    pub gid: GlyphId,
+    pub x_advance: Fx,
+    pub x_offset: i32,
+    pub y_offset: i32,
+}
+
+struct FontEntry {
     face: Face<'static>,
+    buzz: rustybuzz::Face<'static>,
     units_per_em: i64,
-    cache: BTreeMap<(u16, i32), RasterizedGlyph>,
+}
+
+impl FontEntry {
+    fn from_bytes(bytes: &'static [u8]) -> Self {
+        let face = Face::parse(bytes, 0).expect("embedded TTF font must be valid");
+        let buzz = rustybuzz::Face::from_slice(bytes, 0).expect("embedded TTF font must be valid");
+        let units_per_em = face.units_per_em() as i64;
+        Self {
+            face,
+            buzz,
+            units_per_em,
+        }
+    }
+}
+
+/// Embedded TTF font stack with rustybuzz shaping, fallback, and 4x4 scanline cache.
+pub struct EmbeddedFont {
+    faces: Vec<FontEntry>,
+    cache: BTreeMap<(usize, u16, i32), RasterizedGlyph>,
 }
 
 impl Default for EmbeddedFont {
@@ -33,50 +65,137 @@ impl Default for EmbeddedFont {
 
 impl EmbeddedFont {
     pub fn new() -> Self {
-        let face = Face::parse(FONT_BYTES, 0).expect("embedded TTF font must be valid");
-        let units_per_em = face.units_per_em() as i64;
+        let mut faces = vec![
+            FontEntry::from_bytes(PRIMARY_FONT_BYTES),
+            FontEntry::from_bytes(MONO_FONT_BYTES),
+        ];
+        #[cfg(feature = "cjk")]
+        faces.push(FontEntry::from_bytes(CJK_FONT_BYTES));
         Self {
-            face,
-            units_per_em,
+            faces,
             cache: BTreeMap::new(),
         }
     }
 
     pub fn ascender_px(&self, font_size: Fx) -> i32 {
-        let asc = self.face.ascender() as i64;
-        let scaled = (asc * font_size.raw() as i64) / self.units_per_em;
+        let primary = &self.faces[0];
+        let asc = primary.face.ascender() as i64;
+        let scaled = (asc * font_size.raw() as i64) / primary.units_per_em;
         Fx::from_raw(scaled as i32).to_int_round()
     }
 
+    fn resolve_font_for_char(&self, ch: char) -> usize {
+        for (idx, entry) in self.faces.iter().enumerate() {
+            if entry.face.glyph_index(ch).is_some() {
+                return idx;
+            }
+        }
+        0
+    }
+
     pub fn glyph_advance(&self, ch: char, font_size: Fx) -> Fx {
-        let gid = self.face.glyph_index(ch).unwrap_or(GlyphId(0));
-        let adv = self.face.glyph_hor_advance(gid).unwrap_or(0) as i64;
-        let raw = (adv * font_size.raw() as i64) / self.units_per_em;
+        let font_idx = self.resolve_font_for_char(ch);
+        let entry = &self.faces[font_idx];
+        let gid = entry.face.glyph_index(ch).unwrap_or(GlyphId(0));
+        let adv = entry.face.glyph_hor_advance(gid).unwrap_or(0) as i64;
+        let raw = (adv * font_size.raw() as i64) / entry.units_per_em;
         Fx::from_raw(raw as i32)
     }
 
+    /// Shape text with per-character font fallback using rustybuzz.
+    pub fn shape_text(&self, text: &str, font_size: Fx) -> Vec<ShapedGlyph> {
+        let mut out = Vec::new();
+        let mut run_start = 0;
+        let mut run_font: Option<usize> = None;
+
+        for (idx, ch) in text.char_indices() {
+            let f = self.resolve_font_for_char(ch);
+            match run_font {
+                Some(cur) if cur != f => {
+                    self.shape_run(cur, &text[run_start..idx], font_size, &mut out);
+                    run_start = idx;
+                    run_font = Some(f);
+                }
+                None => {
+                    run_start = idx;
+                    run_font = Some(f);
+                }
+                _ => {}
+            }
+        }
+        if let Some(cur) = run_font
+            && run_start < text.len()
+        {
+            self.shape_run(cur, &text[run_start..], font_size, &mut out);
+        }
+        out
+    }
+
+    fn shape_run(
+        &self,
+        font_idx: usize,
+        slice: &str,
+        font_size: Fx,
+        out: &mut Vec<ShapedGlyph>,
+    ) {
+        let entry = &self.faces[font_idx];
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(slice);
+        let shaped = rustybuzz::shape(&entry.buzz, &[], buffer);
+        let scale = font_size.raw() as i64;
+        let upem = entry.units_per_em;
+
+        for (info, pos) in shaped
+            .glyph_infos()
+            .iter()
+            .zip(shaped.glyph_positions().iter())
+        {
+            let x_adv = Fx::from_raw(((pos.x_advance as i64 * scale) / upem) as i32);
+            let x_off = Fx::from_raw(((pos.x_offset as i64 * scale) / upem) as i32).to_int_round();
+            let y_off = Fx::from_raw(((pos.y_offset as i64 * scale) / upem) as i32).to_int_round();
+            out.push(ShapedGlyph {
+                font_idx,
+                gid: GlyphId(info.glyph_id as u16),
+                x_advance: x_adv,
+                x_offset: x_off,
+                y_offset: y_off,
+            });
+        }
+    }
+
     pub fn rasterize_char(&mut self, ch: char, font_size: Fx) -> &RasterizedGlyph {
-        let gid = self.face.glyph_index(ch).unwrap_or(GlyphId(0));
-        let key = (gid.0, font_size.raw());
+        let font_idx = self.resolve_font_for_char(ch);
+        let gid = self.faces[font_idx].face.glyph_index(ch).unwrap_or(GlyphId(0));
+        self.rasterize_glyph_id(font_idx, gid, font_size)
+    }
+
+    pub fn rasterize_glyph_id(
+        &mut self,
+        font_idx: usize,
+        gid: GlyphId,
+        font_size: Fx,
+    ) -> &RasterizedGlyph {
+        let key = (font_idx, gid.0, font_size.raw());
         if !self.cache.contains_key(&key) {
-            let glyph = self.rasterize_glyph(gid, font_size);
+            let glyph = self.rasterize_glyph(font_idx, gid, font_size);
             self.cache.insert(key, glyph);
         }
         &self.cache[&key]
     }
 
-    fn rasterize_glyph(&self, gid: GlyphId, font_size: Fx) -> RasterizedGlyph {
-        let adv = self.face.glyph_hor_advance(gid).unwrap_or(0) as i64;
-        let advance_px = Fx::from_raw(((adv * font_size.raw() as i64) / self.units_per_em) as i32);
+    fn rasterize_glyph(&self, font_idx: usize, gid: GlyphId, font_size: Fx) -> RasterizedGlyph {
+        let entry = &self.faces[font_idx];
+        let adv = entry.face.glyph_hor_advance(gid).unwrap_or(0) as i64;
+        let advance_px = Fx::from_raw(((adv * font_size.raw() as i64) / entry.units_per_em) as i32);
 
         let mut builder = IntOutlineCollector {
             scale_raw: font_size.raw() as i64,
-            units_per_em: self.units_per_em,
+            units_per_em: entry.units_per_em,
             edges: Vec::new(),
             start: (0, 0),
             cur: (0, 0),
         };
-        if self.face.outline_glyph(gid, &mut builder).is_none() || builder.edges.is_empty() {
+        if entry.face.outline_glyph(gid, &mut builder).is_none() || builder.edges.is_empty() {
             return RasterizedGlyph {
                 width: 0,
                 height: 0,
@@ -87,25 +206,7 @@ impl EmbeddedFont {
             };
         }
 
-        // Compute bounding box in 26.6 fixed-point (y-down: negate font y)
-        let mut min_x = i64::MAX;
-        let mut max_x = i64::MIN;
-        let mut min_y = i64::MAX;
-        let mut max_y = i64::MIN;
-        for &(x0, y0, x1, y1) in &builder.edges {
-            min_x = min_x.min(x0).min(x1);
-            max_x = max_x.max(x0).max(x1);
-            min_y = min_y.min(y0).min(y1);
-            max_y = max_y.max(y0).max(y1);
-        }
-
-        let px_x0 = min_x.div_euclid(64) as i32;
-        let px_y0 = min_y.div_euclid(64) as i32;
-        let px_x1 = (max_x + 63).div_euclid(64) as i32;
-        let px_y1 = (max_y + 63).div_euclid(64) as i32;
-
-        let width = (px_x1 - px_x0).max(0);
-        let height = (px_y1 - px_y0).max(0);
+        let (px_x0, px_y0, width, height, alpha) = rasterize_edges(&builder.edges);
         if width == 0 || height == 0 {
             return RasterizedGlyph {
                 width: 0,
@@ -116,62 +217,6 @@ impl EmbeddedFont {
                 alpha: Vec::new(),
             };
         }
-
-        // 4x4 supersampled non-zero winding scanline rasterizer (all integer)
-        let sub_w = width * 4;
-        let sub_h = height * 4;
-        let origin_x_26_6 = (px_x0 as i64) * 64;
-        let origin_y_26_6 = (px_y0 as i64) * 64;
-        let mut counts = vec![0u8; (width * height) as usize];
-
-        let mut crossings: Vec<(i64, i8)> = Vec::new();
-        for sy in 0..sub_h {
-            // Sub-scanline y in 26.6 relative to origin: sy * 16 + 8
-            let scan_y = origin_y_26_6 + (sy as i64) * 16 + 8;
-            crossings.clear();
-
-            for &(x0, y0, x1, y1) in &builder.edges {
-                if y0 == y1 {
-                    continue;
-                }
-                let (ymin, ymax, dir) = if y0 < y1 {
-                    (y0, y1, 1i8)
-                } else {
-                    (y1, y0, -1i8)
-                };
-                if scan_y < ymin || scan_y >= ymax {
-                    continue;
-                }
-                // Linear interpolation in integer 26.6
-                let num = (scan_y - y0) * (x1 - x0);
-                let den = y1 - y0;
-                let ix = x0 + num / den;
-                crossings.push((ix - origin_x_26_6, dir));
-            }
-
-            crossings.sort_unstable_by_key(|&(x, _)| x);
-            let py = (sy / 4) as usize;
-            let mut winding = 0i32;
-            let mut prev_sx = 0i32;
-
-            for &(cx, dir) in &crossings {
-                // Convert 26.6 x to subpixel index (1 subpixel = 16 in 26.6)
-                let sx = ((cx + 8) / 16).clamp(0, sub_w as i64) as i32;
-                if winding != 0 && sx > prev_sx {
-                    for s in prev_sx..sx {
-                        let px = (s / 4) as usize;
-                        counts[py * (width as usize) + px] += 1;
-                    }
-                }
-                winding += dir as i32;
-                prev_sx = prev_sx.max(sx);
-            }
-        }
-
-        let alpha: Vec<u8> = counts
-            .into_iter()
-            .map(|c| ((c as u16 * 255 + 8) / 16) as u8)
-            .collect();
 
         RasterizedGlyph {
             width,
@@ -184,21 +229,104 @@ impl EmbeddedFont {
     }
 }
 
+/// 4x4 supersampled non-zero winding scanline rasterizer over 26.6 fixed-point edges.
+pub(crate) fn rasterize_edges(edges: &[(i64, i64, i64, i64)]) -> (i32, i32, i32, i32, Vec<u8>) {
+    if edges.is_empty() {
+        return (0, 0, 0, 0, Vec::new());
+    }
+    let mut min_x = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut min_y = i64::MAX;
+    let mut max_y = i64::MIN;
+    for &(x0, y0, x1, y1) in edges {
+        min_x = min_x.min(x0).min(x1);
+        max_x = max_x.max(x0).max(x1);
+        min_y = min_y.min(y0).min(y1);
+        max_y = max_y.max(y0).max(y1);
+    }
+
+    let px_x0 = min_x.div_euclid(64) as i32;
+    let px_y0 = min_y.div_euclid(64) as i32;
+    let px_x1 = (max_x + 63).div_euclid(64) as i32;
+    let px_y1 = (max_y + 63).div_euclid(64) as i32;
+
+    let width = (px_x1 - px_x0).max(0);
+    let height = (px_y1 - px_y0).max(0);
+    if width == 0 || height == 0 {
+        return (0, 0, 0, 0, Vec::new());
+    }
+
+    let sub_w = width * 4;
+    let sub_h = height * 4;
+    let origin_x_26_6 = (px_x0 as i64) * 64;
+    let origin_y_26_6 = (px_y0 as i64) * 64;
+    let mut counts = vec![0u8; (width * height) as usize];
+
+    let mut crossings: Vec<(i64, i8)> = Vec::new();
+    for sy in 0..sub_h {
+        let scan_y = origin_y_26_6 + (sy as i64) * 16 + 8;
+        crossings.clear();
+
+        for &(x0, y0, x1, y1) in edges {
+            if y0 == y1 {
+                continue;
+            }
+            let (ymin, ymax, dir) = if y0 < y1 {
+                (y0, y1, 1i8)
+            } else {
+                (y1, y0, -1i8)
+            };
+            if scan_y < ymin || scan_y >= ymax {
+                continue;
+            }
+            let num = (scan_y - y0) * (x1 - x0);
+            let den = y1 - y0;
+            let ix = x0 + num / den;
+            crossings.push((ix - origin_x_26_6, dir));
+        }
+
+        crossings.sort_unstable_by_key(|&(x, _)| x);
+        let py = (sy / 4) as usize;
+        let mut winding = 0i32;
+        let mut prev_sx = 0i32;
+
+        for &(cx, dir) in &crossings {
+            let sx = ((cx + 8) / 16).clamp(0, sub_w as i64) as i32;
+            if winding != 0 && sx > prev_sx {
+                for s in prev_sx..sx {
+                    let px = (s / 4) as usize;
+                    counts[py * (width as usize) + px] += 1;
+                }
+            }
+            winding += dir as i32;
+            prev_sx = prev_sx.max(sx);
+        }
+    }
+
+    let alpha: Vec<u8> = counts
+        .into_iter()
+        .map(|c| ((c as u16 * 255 + 8) / 16) as u8)
+        .collect();
+
+    (px_x0, px_y0, width, height, alpha)
+}
+
 impl TextMeasurer for EmbeddedFont {
     fn measure_text(&self, text: &str, font_size: Fx, _weight: FontWeight) -> Fx {
         let mut sum = Fx::ZERO;
-        for ch in text.chars() {
-            sum += self.glyph_advance(ch, font_size);
+        for g in self.shape_text(text, font_size) {
+            sum += g.x_advance;
         }
         sum
     }
 
     fn line_height(&self, font_size: Fx, specified: Option<Fx>) -> Fx {
+        let primary = &self.faces[0];
         specified.unwrap_or_else(|| {
-            let h = (self.face.ascender() as i64 - self.face.descender() as i64
-                + self.face.line_gap() as i64)
+            let h = (primary.face.ascender() as i64 - primary.face.descender() as i64
+                + primary.face.line_gap() as i64)
                 * font_size.raw() as i64
-                / self.units_per_em;
+                / primary.units_per_em;
             Fx::from_raw(h as i32).max(font_size)
         })
     }
@@ -307,5 +435,35 @@ impl OutlineBuilder for IntOutlineCollector {
                 .push((self.cur.0, self.cur.1, self.start.0, self.start.1));
             self.cur = self.start;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proportional_font_and_shaping() {
+        let font = EmbeddedFont::new();
+        let sz = Fx::from_int(16);
+        let wi = font.measure_text("iiii", sz, FontWeight::Normal);
+        let ww = font.measure_text("WWWW", sz, FontWeight::Normal);
+        assert!(wi < ww, "proportional i ({wi}) must be narrower than W ({ww})");
+        let shaped = font.shape_text("Hello", sz);
+        assert_eq!(shaped.len(), 5);
+        assert_eq!(shaped[0].font_idx, 0);
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn cjk_fallback_selects_cjk_font() {
+        let mut font = EmbeddedFont::new();
+        let sz = Fx::from_int(16);
+        let shaped = font.shape_text("A中", sz);
+        assert_eq!(shaped.len(), 2);
+        assert_eq!(shaped[0].font_idx, 0);
+        assert_eq!(shaped[1].font_idx, 2);
+        let g = font.rasterize_glyph_id(shaped[1].font_idx, shaped[1].gid, sz);
+        assert!(g.width > 0 && g.height > 0);
     }
 }

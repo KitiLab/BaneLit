@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+cjk = ["banelit-raster/cjk"]
+
 [dependencies]
 banelit-core = { path = "../banelit-core" }
 banelit-diag = { path = "../banelit-diag" }

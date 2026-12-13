@@ -233,10 +233,11 @@ pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont
             } => {
                 let baseline_y = *y + font.ascender_px(*font_size);
                 let mut pen_x = Fx::from_int(*x);
-                for ch in text.chars() {
-                    let g = font.rasterize_char(ch, *font_size);
-                    let gx0 = pen_x.to_int_round() + g.bearing_x;
-                    let gy0 = baseline_y - g.bearing_y;
+                let shaped = font.shape_text(text, *font_size);
+                for sg in shaped {
+                    let g = font.rasterize_glyph_id(sg.font_idx, sg.gid, *font_size);
+                    let gx0 = pen_x.to_int_round() + sg.x_offset + g.bearing_x;
+                    let gy0 = baseline_y - sg.y_offset - g.bearing_y;
                     for row in 0..g.height {
                         let py = gy0 + row;
                         if py < clip.y || py >= clip.y + clip.h {
@@ -253,7 +254,7 @@ pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont
                             }
                         }
                     }
-                    pen_x += g.advance_px;
+                    pen_x += sg.x_advance;
                 }
             }
         }
