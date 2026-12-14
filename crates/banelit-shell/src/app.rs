@@ -18,19 +18,6 @@ use banelit_script::{JsEngine, QuickJsEngine, ScriptState};
 use crate::editor::{TextEditor, system_clipboard_get, system_clipboard_set};
 use crate::events::{SpecialKey, UiEvent};
 
-fn option_value(doc: &banelit_core::dom::Document, opt_id: NodeId) -> String {
-    if let Some(v) = doc.get_attribute(opt_id, "value") {
-        return v.to_string();
-    }
-    let mut txt = String::new();
-    for &tc in &doc.node(opt_id).children {
-        if let NodeKind::Text(t) = &doc.node(tc).kind {
-            txt.push_str(t);
-        }
-    }
-    txt
-}
-
 pub struct BaneLitApp {
     pub state: ScriptState,
     pub js: Box<dyn JsEngine>,
@@ -47,6 +34,7 @@ pub struct BaneLitApp {
     pub ime_preedit: String,
     pub ime_cursor_rect: Option<(i32, i32, i32, i32)>,
     pub scale_factor: Fx,
+    pub open_select: Option<(NodeId, usize)>,
     pub recorded_events: Vec<UiEvent>,
     active_scrollbar: Option<(NodeId, i32)>,
     first_paint_done: bool,
@@ -107,6 +95,7 @@ impl BaneLitApp {
         let parse_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         let scripts = doc.scripts.clone();
+        let module_scripts = doc.module_scripts.clone();
         let t1 = std::time::Instant::now();
         let mut state = ScriptState::new(doc, host, storage_path);
         state.permissions = permissions;
@@ -117,6 +106,18 @@ impl BaneLitApp {
             js.eval(script, &mut state).map_err(|e| {
                 banelit_diag::Diagnostic::new(file, 1, 1, e, "fix JavaScript syntax/runtime error")
             })?;
+        }
+        for (idx, mscript) in module_scripts.iter().enumerate() {
+            js.eval_module(&format!("module_{idx}.js"), mscript, &mut state)
+                .map_err(|e| {
+                    banelit_diag::Diagnostic::new(
+                        file,
+                        1,
+                        1,
+                        e,
+                        "fix ES module syntax/runtime error",
+                    )
+                })?;
         }
         let js_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
@@ -141,6 +142,7 @@ impl BaneLitApp {
             ime_preedit: String::new(),
             ime_cursor_rect: None,
             scale_factor: Fx::ONE,
+            open_select: None,
             recorded_events: Vec::new(),
             active_scrollbar: None,
             first_paint_done: false,
@@ -263,6 +265,7 @@ impl BaneLitApp {
             rasterize(&dl, &mut self.fb, &mut self.font);
             self.paint_inputs(&root, self.scroll_y, &paint_scrolls);
             self.paint_scrollbars(&root, self.scroll_y, &paint_scrolls);
+            self.paint_select_popup(&root);
             self.layout = Some(root);
         }
         self.dirty_paint = false;
@@ -672,6 +675,23 @@ impl BaneLitApp {
             UiEvent::MouseMove { x, y } => {
                 self.last_cursor = (x, y);
                 let (lx, ly) = self.to_logical(x, y);
+                if let Some((sel_id, _)) = self.open_select {
+                    let opts = self.select_options(sel_id);
+                    if let Some((px, py, pw, ph)) = self.select_popup_rect(sel_id, opts.len())
+                        && lx >= px
+                        && lx < px + pw
+                        && ly >= py
+                        && ly < py + ph
+                        && !opts.is_empty()
+                    {
+                        let idx = (((ly - py) / 26) as usize).min(opts.len() - 1);
+                        self.commit_select_index(sel_id, idx);
+                        self.relayout_if_needed();
+                        return;
+                    }
+                    self.open_select = None;
+                    self.dirty_paint = true;
+                }
                 let paint_scrolls = self.paint_scroll_map();
                 if let Some((nid, grab_off)) = self.active_scrollbar {
                     if let Some(root) = &self.layout
@@ -710,6 +730,23 @@ impl BaneLitApp {
             UiEvent::Click { x, y } => {
                 self.last_cursor = (x, y);
                 let (lx, ly) = self.to_logical(x, y);
+                if let Some((sel_id, _)) = self.open_select {
+                    let opts = self.select_options(sel_id);
+                    if let Some((px, py, pw, ph)) = self.select_popup_rect(sel_id, opts.len())
+                        && lx >= px
+                        && lx < px + pw
+                        && ly >= py
+                        && ly < py + ph
+                        && !opts.is_empty()
+                    {
+                        let idx = (((ly - py) / 26) as usize).min(opts.len() - 1);
+                        self.commit_select_index(sel_id, idx);
+                        self.relayout_if_needed();
+                        return;
+                    }
+                    self.open_select = None;
+                    self.dirty_paint = true;
+                }
                 let paint_scrolls = self.paint_scroll_map();
                 if let Some(root) = &self.layout
                     && let Some(g) = self.hit_scrollbar(root, lx, ly, self.scroll_y, &paint_scrolls)
@@ -759,6 +796,7 @@ impl BaneLitApp {
                     self.dirty_paint = true;
                 }
                 if let Some(nid) = hit {
+                    let nid_gen = self.state.doc.node(nid).generation;
                     let control_kind = match &self.state.doc.node(nid).kind {
                         NodeKind::Element(el) if !el.attrs.contains_key("disabled") => {
                             if el.tag == "input" {
@@ -810,43 +848,18 @@ impl BaneLitApp {
                         self.dirty_paint = true;
                         let _ = self.js.dispatch_event(nid, "change", &mut self.state);
                     } else if control_kind == Some(2) {
-                        let opts: Vec<NodeId> = self
-                            .state
-                            .doc
-                            .node(nid)
-                            .children
-                            .iter()
-                            .copied()
-                            .filter(|&cid| {
-                                matches!(&self.state.doc.node(cid).kind, NodeKind::Element(el) if el.tag == "option")
-                            })
-                            .collect();
+                        let opts = self.select_options(nid);
                         if !opts.is_empty() {
-                            let cur_val = self
-                                .state
-                                .doc
-                                .get_attribute(nid, "value")
-                                .map(str::to_string);
-                            let mut cur_idx = opts
+                            let cur_val = self.state.doc.get_attribute(nid, "value");
+                            let cur_idx = opts
                                 .iter()
-                                .position(|&cid| {
-                                    self.state.doc.get_attribute(cid, "selected").is_some()
-                                        || cur_val.as_deref()
-                                            == Some(option_value(&self.state.doc, cid).as_str())
+                                .position(|(cid, val, _)| {
+                                    self.state.doc.get_attribute(*cid, "selected").is_some()
+                                        || cur_val == Some(val.as_str())
                                 })
                                 .unwrap_or(0);
-                            cur_idx = (cur_idx + 1) % opts.len();
-                            for (idx, &cid) in opts.iter().enumerate() {
-                                if idx == cur_idx {
-                                    self.state.doc.set_attribute(cid, "selected", "");
-                                } else {
-                                    self.state.doc.remove_attribute(cid, "selected");
-                                }
-                            }
-                            let next_val = option_value(&self.state.doc, opts[cur_idx]);
-                            self.state.doc.set_attribute(nid, "value", &next_val);
+                            self.open_select = Some((nid, cur_idx));
                             self.dirty_paint = true;
-                            let _ = self.js.dispatch_event(nid, "change", &mut self.state);
                         }
                     } else if let NodeKind::Element(el) = &self.state.doc.node(nid).kind
                         && (el.tag == "input" || el.tag == "textarea")
@@ -863,6 +876,10 @@ impl BaneLitApp {
                             .or_insert_with(|| TextEditor::new(attr_val));
                     }
                     // Bubble click up to nearest ancestor with listener or clicked node
+                    if self.state.doc.node(nid).generation != nid_gen {
+                        self.relayout_if_needed();
+                        return;
+                    }
                     let mut cur = Some(nid);
                     while let Some(id) = cur {
                         if self
@@ -934,6 +951,55 @@ impl BaneLitApp {
                 }
             }
             UiEvent::KeySpecial { key, shift } => {
+                if let Some((sel_id, hi_idx)) = self.open_select {
+                    let count = self.select_options(sel_id).len();
+                    if count > 0 {
+                        match key {
+                            SpecialKey::Down => {
+                                self.open_select = Some((sel_id, (hi_idx + 1).min(count - 1)));
+                                self.dirty_paint = true;
+                                return;
+                            }
+                            SpecialKey::Up => {
+                                self.open_select = Some((sel_id, hi_idx.saturating_sub(1)));
+                                self.dirty_paint = true;
+                                return;
+                            }
+                            SpecialKey::Enter => {
+                                self.commit_select_index(sel_id, hi_idx.min(count - 1));
+                                self.relayout_if_needed();
+                                return;
+                            }
+                            SpecialKey::Escape => {
+                                self.open_select = None;
+                                self.dirty_paint = true;
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                } else if let Some(fid) = self.interaction.focused
+                    && matches!(
+                        &self.state.doc.node(fid).kind,
+                        NodeKind::Element(el) if el.tag == "select" && !el.attrs.contains_key("disabled")
+                    )
+                    && matches!(key, SpecialKey::Enter | SpecialKey::Down | SpecialKey::Up)
+                {
+                    let opts = self.select_options(fid);
+                    if !opts.is_empty() {
+                        let cur_val = self.state.doc.get_attribute(fid, "value");
+                        let cur_idx = opts
+                            .iter()
+                            .position(|(cid, val, _)| {
+                                self.state.doc.get_attribute(*cid, "selected").is_some()
+                                    || cur_val == Some(val.as_str())
+                            })
+                            .unwrap_or(0);
+                        self.open_select = Some((fid, cur_idx));
+                        self.dirty_paint = true;
+                        return;
+                    }
+                }
                 if let Some(fid) = self.interaction.focused {
                     let is_editable = matches!(
                         &self.state.doc.node(fid).kind,
@@ -993,6 +1059,7 @@ impl BaneLitApp {
                             }
                             SpecialKey::Undo => changed = ed.undo(),
                             SpecialKey::Redo => changed = ed.redo(),
+                            SpecialKey::Escape | SpecialKey::Up | SpecialKey::Down => {}
                         }
                         if changed {
                             let new_val = ed.text.clone();
@@ -1055,6 +1122,135 @@ impl BaneLitApp {
             None
         }
         find_rec(&tree, role, label)
+    }
+
+    fn select_options(&self, sel_id: NodeId) -> Vec<(NodeId, String, String)> {
+        self.state
+            .doc
+            .node(sel_id)
+            .children
+            .iter()
+            .copied()
+            .filter_map(|cid| {
+                if let NodeKind::Element(el) = &self.state.doc.node(cid).kind
+                    && el.tag == "option"
+                {
+                    let mut label = String::new();
+                    for &tc in &self.state.doc.node(cid).children {
+                        if let NodeKind::Text(t) = &self.state.doc.node(tc).kind {
+                            label.push_str(t);
+                        }
+                    }
+                    let val = el
+                        .attrs
+                        .get("value")
+                        .cloned()
+                        .unwrap_or_else(|| label.clone());
+                    Some((cid, val, label))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn select_popup_rect(&self, sel_id: NodeId, count: usize) -> Option<(i32, i32, i32, i32)> {
+        let root = self.layout.as_ref()?;
+        let b = find_layout_box(root, sel_id)?;
+        let px = b.x.to_int_round();
+        let py = (b.y + b.height).to_int_round() - self.scroll_y;
+        let pw = b.width.to_int_round().max(120);
+        let ph = (count as i32) * 26;
+        Some((px, py, pw, ph))
+    }
+
+    fn commit_select_index(&mut self, sel_id: NodeId, idx: usize) {
+        let opts = self.select_options(sel_id);
+        if opts.is_empty() {
+            self.open_select = None;
+            return;
+        }
+        let idx = idx.min(opts.len() - 1);
+        for (i, (cid, _, _)) in opts.iter().enumerate() {
+            if i == idx {
+                self.state.doc.set_attribute(*cid, "selected", "");
+            } else {
+                self.state.doc.remove_attribute(*cid, "selected");
+            }
+        }
+        let next_val = opts[idx].1.clone();
+        self.state.doc.set_attribute(sel_id, "value", &next_val);
+        self.open_select = None;
+        self.dirty_paint = true;
+        let _ = self.js.dispatch_event(sel_id, "change", &mut self.state);
+    }
+
+    fn paint_select_popup(&mut self, root: &LayoutBox) {
+        let Some((sel_id, hi_idx)) = self.open_select else {
+            return;
+        };
+        let opts = self.select_options(sel_id);
+        if opts.is_empty() {
+            return;
+        }
+        let Some(b) = find_layout_box(root, sel_id) else {
+            return;
+        };
+        let sf = self.scale_factor;
+        let px = b.x.mul_fx(sf).to_int_round();
+        let py = (b.y + b.height - Fx::from_int(self.scroll_y))
+            .mul_fx(sf)
+            .to_int_round();
+        let pw = b.width.max(Fx::from_int(120)).mul_fx(sf).to_int_round();
+        let row_h = Fx::from_int(26).mul_fx(sf).to_int_round().max(1);
+        let ph = row_h * (opts.len() as i32);
+        let bw = Fx::ONE.mul_fx(sf).to_int_round().max(1);
+        let fs = Fx::from_int(14).mul_fx(sf);
+
+        let mut dl = banelit_raster::DisplayList::default();
+        dl.items.push(DisplayItem::FillRect {
+            x: px,
+            y: py,
+            w: pw,
+            h: ph,
+            color: Color::WHITE,
+            radius: 4,
+        });
+        for (i, (_, _, label)) in opts.iter().enumerate() {
+            let ry = py + (i as i32) * row_h;
+            let is_hi = i == hi_idx;
+            if is_hi {
+                dl.items.push(DisplayItem::FillRect {
+                    x: px + bw,
+                    y: ry + bw,
+                    w: (pw - bw * 2).max(1),
+                    h: (row_h - bw * 2).max(1),
+                    color: Color::rgba(37, 99, 235, 255),
+                    radius: 2,
+                });
+            }
+            dl.items.push(DisplayItem::DrawText {
+                x: px + Fx::from_int(8).mul_fx(sf).to_int_round(),
+                y: ry + Fx::from_int(5).mul_fx(sf).to_int_round(),
+                text: label.clone(),
+                font_size: fs,
+                color: if is_hi {
+                    Color::WHITE
+                } else {
+                    Color::rgba(15, 23, 42, 255)
+                },
+                rtl: false,
+            });
+        }
+        dl.items.push(DisplayItem::StrokeBorder {
+            x: px,
+            y: py,
+            w: pw,
+            h: ph,
+            widths: banelit_core::css::Edges::all(bw),
+            color: Color::rgba(148, 163, 184, 255),
+        });
+        rasterize(&dl, &mut self.fb, &mut self.font);
     }
 
     pub fn click_node(&mut self, nid: NodeId) -> bool {

@@ -302,7 +302,11 @@ pub fn parse_html(file: &str, src: &str) -> Result<Document> {
                 if !closed {
                     return Err(sc.err(sl, scol, "unclosed `<script>` element", "add `</script>`"));
                 }
-                doc.scripts.push(js_text);
+                if doc.get_attribute(node, "type") == Some("module") {
+                    doc.module_scripts.push(js_text);
+                } else {
+                    doc.scripts.push(js_text);
+                }
                 continue;
             }
 
@@ -463,7 +467,7 @@ pub fn parse_html_fragment(
     src: &str,
     doc: &mut Document,
     parent: NodeId,
-) -> Result<()> {
+) -> Result<Vec<NodeId>> {
     let frag = parse_html(file, src)?;
     if !frag.styles.is_empty() || !frag.scripts.is_empty() {
         return Err(Diagnostic::new(
@@ -474,11 +478,11 @@ pub fn parse_html_fragment(
             "move styles/scripts to document `<head>` or `<body>`",
         ));
     }
-    doc.clear_children(parent);
+    let freed = doc.clear_children(parent);
     for &child in &frag.node(frag.root).children {
         clone_subtree(&frag, child, doc, parent);
     }
-    Ok(())
+    Ok(freed)
 }
 
 fn clone_subtree(src_doc: &Document, src_id: NodeId, dst_doc: &mut Document, dst_parent: NodeId) {

@@ -172,14 +172,94 @@ fn todomvc_add_complete_filter_and_delete() {
     assert!(app.click_node(f_all));
     assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
 
-    // 4. Cycle <select> sort order
+    // 4. Open <select> popup, navigate with keyboard (Down + Enter), then Escape, then Up + Enter
     let sel = app.state.doc.get_element_by_id("sort-select").unwrap();
     assert!(app.click_node(sel));
+    assert!(app.open_select.is_some());
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Down,
+        shift: false,
+    });
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Enter,
+        shift: false,
+    });
+    assert!(app.open_select.is_none());
     assert_eq!(app.state.doc.get_attribute(sel, "value"), Some("desc"));
+
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Enter,
+        shift: false,
+    });
+    assert!(app.open_select.is_some());
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Escape,
+        shift: false,
+    });
+    assert!(app.open_select.is_none());
+    assert_eq!(app.state.doc.get_attribute(sel, "value"), Some("desc"));
+
+    assert!(app.click_node(sel));
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Up,
+        shift: false,
+    });
+    app.handle_event(UiEvent::KeySpecial {
+        key: banelit_shell::SpecialKey::Enter,
+        shift: false,
+    });
+    assert_eq!(app.state.doc.get_attribute(sel, "value"), Some("asc"));
 
     // 5. Delete item #3 ("Buy milk")
     let del3 = app.state.doc.get_element_by_id("del-3").unwrap();
     assert!(app.click_node(del3));
     assert!(app.state.doc.get_element_by_id("lbl-3").is_none());
     assert_eq!(badge_text(&app), "0 left");
+}
+
+#[test]
+fn redraw_10000_times_keeps_node_count_and_memory_flat() {
+    use banelit_core::host::NativeHost;
+
+    let html = r#"<!DOCTYPE html>
+<html><body>
+  <div id="list"></div>
+  <button id="tick">tick</button>
+  <script>
+    let n = 0;
+    document.getElementById("tick").addEventListener("click", () => {
+      n++;
+      document.getElementById("list").innerHTML = "<span>Item " + n + "</span>";
+    });
+  </script>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_10k_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "10k.html",
+        html,
+        storage.clone(),
+        400,
+        200,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let tick = app.state.doc.get_element_by_id("tick").unwrap();
+    app.js
+        .dispatch_event(tick, "click", &mut app.state)
+        .unwrap();
+    app.render_if_needed();
+    let baseline_live = app.state.doc.live_node_count();
+    let baseline_cap = app.state.doc.nodes.len();
+
+    for _ in 0..10_000 {
+        app.js
+            .dispatch_event(tick, "click", &mut app.state)
+            .unwrap();
+        app.render_if_needed();
+    }
+    assert_eq!(app.state.doc.live_node_count(), baseline_live);
+    assert_eq!(app.state.doc.nodes.len(), baseline_cap);
+    assert_eq!(app.styles.len(), baseline_cap);
+    let _ = std::fs::remove_file(&storage);
 }

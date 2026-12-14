@@ -1,12 +1,15 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
 use banelit_core::dom::{Document, NodeId, NodeKind};
-use banelit_core::host::Host;
+use banelit_core::host::{Host, NativeHost};
 use banelit_core::html::parse_html_fragment;
 use banelit_core::permissions::{Permission, PermissionDecision, PermissionPolicy};
-use rquickjs::{Context, Function, Runtime};
+use rquickjs::loader::{Loader, Resolver};
+use rquickjs::{Context, Ctx, Function, Module, Runtime};
 
 #[derive(Debug, Clone)]
 pub struct TimerEntry {
@@ -27,6 +30,7 @@ pub struct ScriptState {
     pub listeners: BTreeMap<(usize, String), Vec<usize>>,
     pub timers: Vec<TimerEntry>,
     pub next_timer_id: u32,
+    pub pending_fetches: Vec<(usize, Receiver<Result<String, String>>)>,
 }
 
 impl ScriptState {
@@ -42,6 +46,7 @@ impl ScriptState {
             listeners: BTreeMap::new(),
             timers: Vec::new(),
             next_timer_id: 1,
+            pending_fetches: Vec::new(),
         }
     }
 
@@ -104,6 +109,12 @@ fn load_storage(host: &mut dyn Host, path: &Path) -> BTreeMap<String, String> {
 /// Swappable JavaScript engine trait.
 pub trait JsEngine {
     fn eval(&mut self, code: &str, state: &mut ScriptState) -> Result<(), String>;
+    fn eval_module(
+        &mut self,
+        name: &str,
+        code: &str,
+        state: &mut ScriptState,
+    ) -> Result<(), String>;
     fn dispatch_event(
         &mut self,
         node: NodeId,
@@ -138,15 +149,76 @@ fn enter_state(state: &mut ScriptState) -> StateGuard {
     StateGuard
 }
 
+#[derive(Clone, Default)]
+struct MemModuleLoader {
+    modules: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+fn normalize_module_path(base: &str, name: &str) -> String {
+    if !name.starts_with("./") && !name.starts_with("../") {
+        return name.trim_start_matches('/').to_string();
+    }
+    let mut parts: Vec<&str> = base.split('/').collect();
+    if !parts.is_empty() {
+        parts.pop();
+    }
+    for seg in name.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+impl Resolver for MemModuleLoader {
+    fn resolve<'js>(
+        &mut self,
+        _ctx: &Ctx<'js>,
+        base: &str,
+        name: &str,
+    ) -> rquickjs::Result<String> {
+        let norm = normalize_module_path(base, name);
+        let guard = self.modules.lock().unwrap();
+        if guard.contains_key(&norm) {
+            return Ok(norm);
+        }
+        Err(rquickjs::Error::new_resolving(base, name))
+    }
+}
+
+impl Loader for MemModuleLoader {
+    fn load<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        name: &str,
+    ) -> rquickjs::Result<Module<'js, rquickjs::module::Declared>> {
+        let code = self
+            .modules
+            .lock()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| rquickjs::Error::new_loading(name))?;
+        Module::declare(ctx.clone(), name, code)
+    }
+}
+
 /// QuickJS backend implementing `JsEngine`.
 pub struct QuickJsEngine {
     _rt: Runtime,
     ctx: Context,
+    loader: MemModuleLoader,
 }
 
 impl QuickJsEngine {
     pub fn new() -> Result<Self, String> {
         let rt = Runtime::new().map_err(|e| format!("quickjs runtime init: {e}"))?;
+        let loader = MemModuleLoader::default();
+        rt.set_loader(loader.clone(), loader.clone());
         let ctx = Context::full(&rt).map_err(|e| format!("quickjs context init: {e}"))?;
         ctx.with(|ctx| -> rquickjs::Result<()> {
             let g = ctx.globals();
@@ -184,6 +256,111 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_create_text",
+                Function::new(ctx.clone(), |txt: String| -> i32 {
+                    with_state(|st| st.doc.create_text(txt).0 as i32)
+                })?,
+            )?;
+            g.set(
+                "__bl_node_type",
+                Function::new(ctx.clone(), |id: i32| -> i32 {
+                    if id < 0 {
+                        return 0;
+                    }
+                    with_state(|st| match st.doc.node(NodeId(id as usize)).kind {
+                        NodeKind::Element(_) => 1,
+                        NodeKind::Text(_) => 3,
+                        NodeKind::Document => 9,
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_get_children",
+                Function::new(ctx.clone(), |id: i32| -> Vec<i32> {
+                    if id < 0 {
+                        return Vec::new();
+                    }
+                    with_state(|st| {
+                        st.doc
+                            .node(NodeId(id as usize))
+                            .children
+                            .iter()
+                            .map(|c| c.0 as i32)
+                            .collect()
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_get_parent",
+                Function::new(ctx.clone(), |id: i32| -> i32 {
+                    if id < 0 {
+                        return -1;
+                    }
+                    with_state(|st| {
+                        st.doc
+                            .node(NodeId(id as usize))
+                            .parent
+                            .map(|p| p.0 as i32)
+                            .unwrap_or(-1)
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_get_next_sibling",
+                Function::new(ctx.clone(), |id: i32| -> i32 {
+                    if id < 0 {
+                        return -1;
+                    }
+                    with_state(|st| {
+                        let nid = NodeId(id as usize);
+                        let Some(pid) = st.doc.node(nid).parent else {
+                            return -1;
+                        };
+                        let ch = &st.doc.node(pid).children;
+                        ch.iter()
+                            .position(|&c| c == nid)
+                            .and_then(|i| ch.get(i + 1))
+                            .map(|n| n.0 as i32)
+                            .unwrap_or(-1)
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_insert_before",
+                Function::new(ctx.clone(), |parent: i32, child: i32, ref_id: i32| {
+                    if parent >= 0 && child >= 0 {
+                        let r = if ref_id >= 0 {
+                            Some(NodeId(ref_id as usize))
+                        } else {
+                            None
+                        };
+                        with_state(|st| {
+                            st.doc.insert_before(
+                                NodeId(parent as usize),
+                                NodeId(child as usize),
+                                r,
+                            );
+                        });
+                    }
+                })?,
+            )?;
+            g.set(
+                "__bl_get_attrs_flat",
+                Function::new(ctx.clone(), |id: i32| -> Vec<String> {
+                    if id < 0 {
+                        return Vec::new();
+                    }
+                    with_state(|st| match &st.doc.node(NodeId(id as usize)).kind {
+                        NodeKind::Element(el) => el
+                            .attrs
+                            .iter()
+                            .flat_map(|(k, v)| [k.clone(), v.clone()])
+                            .collect(),
+                        _ => Vec::new(),
+                    })
+                })?,
+            )?;
+            g.set(
                 "__bl_append",
                 Function::new(ctx.clone(), |parent: i32, child: i32| {
                     if parent >= 0 && child >= 0 {
@@ -218,7 +395,15 @@ impl QuickJsEngine {
                 "__bl_set_text",
                 Function::new(ctx.clone(), |id: i32, txt: String| {
                     if id >= 0 {
-                        with_state(|st| st.doc.set_text_content(NodeId(id as usize), &txt));
+                        with_state(|st| {
+                            let nid = NodeId(id as usize);
+                            if let NodeKind::Text(ref mut t) = st.doc.nodes[nid.0].kind {
+                                *t = txt;
+                                st.doc.mark_dirty(nid, banelit_core::dom::DirtyFlags::ALL);
+                            } else {
+                                st.doc.set_text_content(nid, &txt);
+                            }
+                        });
                     }
                 })?,
             )?;
@@ -310,7 +495,15 @@ impl QuickJsEngine {
                             &mut st.doc,
                             NodeId(id as usize),
                         ) {
-                            Ok(()) => String::new(),
+                            Ok(freed) => {
+                                if !freed.is_empty() {
+                                    let freed_set: std::collections::BTreeSet<usize> =
+                                        freed.into_iter().map(|n| n.0).collect();
+                                    st.listeners
+                                        .retain(|&(nid, _), _| !freed_set.contains(&nid));
+                                }
+                                String::new()
+                            }
                             Err(d) => d.to_string(),
                         }
                     })
@@ -344,6 +537,25 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_fetch_async",
+                Function::new(ctx.clone(), |url: String, cb_id: usize| -> String {
+                    with_state(|st| {
+                        let perms = st.permissions.clone();
+                        if !perms.is_host_allowed(&url) {
+                            return format!("permission denied for {url}");
+                        }
+                        let (tx, rx) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let mut h = NativeHost::new(0);
+                            let res = h.http_get_checked(&url, &|u| perms.is_host_allowed(u));
+                            let _ = tx.send(res);
+                        });
+                        st.pending_fetches.push((cb_id, rx));
+                        String::new()
+                    })
+                })?,
+            )?;
+            g.set(
                 "__bl_add_listener",
                 Function::new(ctx.clone(), |id: i32, ev: String, cb_id: usize| {
                     if id >= 0 {
@@ -352,6 +564,18 @@ impl QuickJsEngine {
                                 .entry((id as usize, ev))
                                 .or_default()
                                 .push(cb_id);
+                        });
+                    }
+                })?,
+            )?;
+            g.set(
+                "__bl_remove_listener",
+                Function::new(ctx.clone(), |id: i32, ev: String, cb_id: usize| {
+                    if id >= 0 {
+                        with_state(|st| {
+                            if let Some(list) = st.listeners.get_mut(&(id as usize, ev)) {
+                                list.retain(|&c| c != cb_id);
+                            }
                         });
                     }
                 })?,
@@ -541,7 +765,19 @@ impl QuickJsEngine {
         })
         .map_err(|e| format!("quickjs bootstrap: {e}"))?;
 
-        Ok(Self { _rt: rt, ctx })
+        Ok(Self {
+            _rt: rt,
+            ctx,
+            loader,
+        })
+    }
+
+    pub fn register_module(&mut self, name: &str, code: &str) {
+        self.loader
+            .modules
+            .lock()
+            .unwrap()
+            .insert(name.trim_start_matches('/').to_string(), code.to_string());
     }
 }
 
@@ -555,13 +791,46 @@ impl QuickJsEngine {
     }
 }
 
+fn format_qjs_err<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> String {
+    if matches!(err, rquickjs::Error::Exception) {
+        let exc = ctx.catch();
+        if let Some(obj) = exc.as_object() {
+            let msg: String = obj.get("message").unwrap_or_default();
+            let stack: String = obj.get("stack").unwrap_or_default();
+            if !msg.is_empty() || !stack.is_empty() {
+                return format!("{msg}\n{stack}").trim().to_string();
+            }
+        }
+        if let Some(s) = exc.as_string().and_then(|s| s.to_string().ok()) {
+            return s;
+        }
+    }
+    err.to_string()
+}
+
 impl JsEngine for QuickJsEngine {
     fn eval(&mut self, code: &str, state: &mut ScriptState) -> Result<(), String> {
         let _guard = enter_state(state);
-        let res = self
-            .ctx
-            .with(|ctx| ctx.eval::<(), _>(code))
-            .map_err(|e| format!("js error: {e}"));
+        let res = self.ctx.with(|ctx| {
+            ctx.eval::<(), _>(code)
+                .map_err(|e| format!("js error: {}", format_qjs_err(&ctx, e)))
+        });
+        self.drain_jobs();
+        res
+    }
+
+    fn eval_module(
+        &mut self,
+        name: &str,
+        code: &str,
+        state: &mut ScriptState,
+    ) -> Result<(), String> {
+        let _guard = enter_state(state);
+        let res = self.ctx.with(|ctx| {
+            Module::evaluate(ctx.clone(), name, code)
+                .and_then(|p| p.finish::<()>())
+                .map_err(|e| format!("js module error: {}", format_qjs_err(&ctx, e)))
+        });
         self.drain_jobs();
         res
     }
@@ -607,11 +876,41 @@ impl JsEngine for QuickJsEngine {
                 i += 1;
             }
         }
+        let mut ready_fetches = Vec::new();
+        let mut idx = 0;
+        while idx < state.pending_fetches.len() {
+            match state.pending_fetches[idx].1.try_recv() {
+                Ok(res) => {
+                    let (cb_id, _) = state.pending_fetches.remove(idx);
+                    ready_fetches.push((cb_id, res));
+                }
+                Err(TryRecvError::Empty) => idx += 1,
+                Err(TryRecvError::Disconnected) => {
+                    let (cb_id, _) = state.pending_fetches.remove(idx);
+                    ready_fetches.push((cb_id, Err("fetch worker disconnected".into())));
+                }
+            }
+        }
         let had_jobs = self._rt.is_job_pending();
-        if due.is_empty() && !had_jobs {
+        if due.is_empty() && ready_fetches.is_empty() && !had_jobs {
             return Ok(false);
         }
         let _guard = enter_state(state);
+        for (cb_id, res) in ready_fetches {
+            let call = match res {
+                Ok(body) => format!(
+                    "__bl_invoke_fetch({cb_id}, true, {});",
+                    js_string_literal(&body)
+                ),
+                Err(err) => format!(
+                    "__bl_invoke_fetch({cb_id}, false, {});",
+                    js_string_literal(&err)
+                ),
+            };
+            self.ctx
+                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+                .map_err(|e| format!("js fetch error: {e}"))?;
+        }
         for cb_id in due {
             let call = format!("__bl_invoke_cb({cb_id});");
             self.ctx
@@ -621,6 +920,26 @@ impl JsEngine for QuickJsEngine {
         self.drain_jobs();
         Ok(true)
     }
+}
+
+fn js_string_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn collect_text(doc: &Document, id: NodeId) -> String {
@@ -653,12 +972,35 @@ fn query_selector(doc: &Document, sel: &str) -> Option<NodeId> {
 
 const DOM_SHIM: &str = r#"
 const __bl_cbs = [];
+const __bl_nodes = {};
 function __bl_wrap(id) {
   if (id < 0) return null;
-  return {
+  if (__bl_nodes[id]) return __bl_nodes[id];
+  const el = {
     _id: id,
+    onclick: null,
+    oninput: null,
+    onchange: null,
+    onscroll: null,
+    get nodeType() { return __bl_node_type(this._id); },
+    get data() { return __bl_get_text(this._id); },
+    set data(v) { __bl_set_text(this._id, String(v)); },
     get textContent() { return __bl_get_text(this._id); },
     set textContent(v) { __bl_set_text(this._id, String(v)); },
+    get id() { return __bl_get_attr(this._id, "id") || ""; },
+    set id(v) { __bl_set_attr(this._id, "id", String(v)); },
+    get className() { return __bl_get_attr(this._id, "class") || ""; },
+    set className(v) { __bl_set_attr(this._id, "class", String(v)); },
+    get childNodes() { return __bl_get_children(this._id).map(__bl_wrap); },
+    get firstChild() { const c = __bl_get_children(this._id); return c.length ? __bl_wrap(c[0]) : null; },
+    get parentNode() { return __bl_wrap(__bl_get_parent(this._id)); },
+    get nextSibling() { return __bl_wrap(__bl_get_next_sibling(this._id)); },
+    get attributes() {
+      const flat = __bl_get_attrs_flat(this._id);
+      const out = [];
+      for (let i = 0; i < flat.length; i += 2) out.push({ name: flat[i], value: flat[i + 1] });
+      return out;
+    },
     get innerHTML() { return __bl_get_inner_html(this._id); },
     set innerHTML(v) {
       const err = __bl_set_inner_html(this._id, String(v));
@@ -682,11 +1024,17 @@ function __bl_wrap(id) {
     setAttribute(k, v) { __bl_set_attr(this._id, String(k), String(v)); },
     removeAttribute(k) { __bl_remove_attr(this._id, String(k)); },
     appendChild(c) { if (c && c._id >= 0) __bl_append(this._id, c._id); return c; },
+    insertBefore(c, r) { if (c && c._id >= 0) __bl_insert_before(this._id, c._id, r ? r._id : -1); return c; },
     removeChild(c) { if (c && c._id >= 0) __bl_remove(this._id, c._id); return c; },
+    remove() { const p = __bl_get_parent(this._id); if (p >= 0) __bl_remove(p, this._id); },
     addEventListener(ev, fn) {
       const idx = __bl_cbs.length;
       __bl_cbs.push(fn);
+      fn.__bl_id = idx;
       __bl_add_listener(this._id, String(ev), idx);
+    },
+    removeEventListener(ev, fn) {
+      if (fn && fn.__bl_id !== undefined) __bl_remove_listener(this._id, String(ev), fn.__bl_id);
     },
     classList: {
       add(c) { __bl_class_op(id, "add", String(c)); },
@@ -695,14 +1043,46 @@ function __bl_wrap(id) {
       contains(c) { return __bl_class_op(id, "contains", String(c)); }
     }
   };
+  __bl_nodes[id] = el;
+  return el;
 }
 function __bl_invoke(cbId, nodeId, type) {
   const fn = __bl_cbs[cbId];
-  if (fn) fn({ type: type, target: __bl_wrap(nodeId) });
+  if (fn) {
+    const target = __bl_wrap(nodeId);
+    fn.call(target, { type: type, target: target, currentTarget: target, preventDefault() {}, stopPropagation() {} });
+  }
 }
 function __bl_invoke_cb(cbId) {
   const fn = __bl_cbs[cbId];
   if (fn) fn();
+}
+const __bl_fetch_cbs = [];
+function __bl_invoke_fetch(idx, ok, data) {
+  const p = __bl_fetch_cbs[idx];
+  __bl_fetch_cbs[idx] = null;
+  if (!p) return;
+  if (ok) {
+    p.resolve({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(data),
+      json: () => Promise.resolve(JSON.parse(data))
+    });
+  } else {
+    p.reject(new Error(data));
+  }
+}
+function fetch(url) {
+  return new Promise((resolve, reject) => {
+    const idx = __bl_fetch_cbs.length;
+    __bl_fetch_cbs.push({ resolve, reject });
+    const err = __bl_fetch_async(String(url), idx);
+    if (err) {
+      __bl_fetch_cbs[idx] = null;
+      reject(new Error(err));
+    }
+  });
 }
 function setTimeout(fn, ms) {
   const idx = __bl_cbs.length;
@@ -722,7 +1102,9 @@ function cancelAnimationFrame(id) { clearTimeout(id); }
 const document = {
   getElementById(id) { return __bl_wrap(__bl_get_by_id(String(id))); },
   querySelector(sel) { return __bl_wrap(__bl_query(String(sel))); },
-  createElement(tag) { return __bl_wrap(__bl_create_el(String(tag))); }
+  createElement(tag) { return __bl_wrap(__bl_create_el(String(tag))); },
+  createElementNS(_ns, tag) { return __bl_wrap(__bl_create_el(String(tag))); },
+  createTextNode(txt) { return __bl_wrap(__bl_create_text(String(txt))); }
 };
 const storage = {
   getItem(k) { return __bl_storage_get(String(k)); },
@@ -997,6 +1379,129 @@ mod tests {
         assert!(!js.pump_timers(&mut state).unwrap());
         assert!(js.pump_timers(&mut state).unwrap());
         assert_eq!(collect_text(&state.doc, out), "p,m,t1");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn async_fetch_is_nonblocking_and_enforces_permissions() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
+            }
+        });
+
+        let doc = parse_html(
+            "f.html",
+            "<html><body><div id=\"out\"></div><div id=\"err\"></div></body></html>",
+        )
+        .unwrap();
+        let tmp = std::env::temp_dir().join("banelit_async_fetch_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.network = true;
+        state.permissions.allowed_hosts = vec!["127.0.0.1".into()];
+
+        let mut js = QuickJsEngine::new().unwrap();
+        let t0 = std::time::Instant::now();
+        js.eval(
+            &format!(
+                r#"
+                fetch("http://evil.example.com/x").catch(e => {{
+                    document.getElementById("err").textContent = String(e);
+                }});
+                fetch("http://127.0.0.1:{port}/data")
+                    .then(r => r.json())
+                    .then(j => {{
+                        document.getElementById("out").textContent = String(j.ok);
+                    }});
+                "#
+            ),
+            &mut state,
+        )
+        .unwrap();
+        // eval must return immediately without blocking on the 40ms server
+        assert!(t0.elapsed() < std::time::Duration::from_millis(35));
+        let err = state.doc.get_element_by_id("err").unwrap();
+        assert!(collect_text(&state.doc, err).contains("permission denied"));
+
+        // Pump until async fetch completes
+        for _ in 0..40 {
+            if js.pump_timers(&mut state).unwrap() {
+                let out = state.doc.get_element_by_id("out").unwrap();
+                if collect_text(&state.doc, out) == "true" {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(collect_text(&state.doc, out), "true");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn es_modules_import_and_export_work() {
+        let doc = parse_html(
+            "mod.html",
+            r#"<html><body><div id="out"></div><script type="module">import { greet } from "./lib/greet.js"; document.getElementById("out").textContent = greet("BaneLit");</script></body></html>"#,
+        )
+        .unwrap();
+        assert_eq!(doc.module_scripts.len(), 1);
+        let mod_src = doc.module_scripts[0].clone();
+        let tmp = std::env::temp_dir().join("banelit_esm_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.register_module(
+            "lib/greet.js",
+            "export function greet(n) { return 'hi ' + n; }",
+        );
+        js.eval_module("main.js", &mod_src, &mut state).unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(collect_text(&state.doc, out), "hi BaneLit");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn vdom_primitives_for_preact_work_and_rerender() {
+        let doc = parse_html("v.html", "<html><body><div id=\"app\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_vdom_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const root = document.getElementById("app");
+            const div = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+            const txt = document.createTextNode("Count: 0");
+            const btn = document.createElement("button");
+            btn.id = "inc";
+            btn.className = "btn";
+            btn.appendChild(document.createTextNode("+1"));
+            div.appendChild(btn);
+            div.insertBefore(txt, btn);
+            root.appendChild(div);
+            let n = 0;
+            if ("onclick" in btn && div.nodeType === 1 && txt.nodeType === 3 && div.firstChild === txt && txt.nextSibling === btn && txt.parentNode === div && div.childNodes.length === 2) {
+                btn.addEventListener("click", function(ev) {
+                    n++;
+                    txt.data = "Count: " + n;
+                    ev.preventDefault();
+                });
+            }
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let inc = state.doc.get_element_by_id("inc").unwrap();
+        js.dispatch_event(inc, "click", &mut state).unwrap();
+        let app = state.doc.get_element_by_id("app").unwrap();
+        assert_eq!(collect_text(&state.doc, app), "Count: 1+1");
         let _ = std::fs::remove_file(&tmp);
     }
 }

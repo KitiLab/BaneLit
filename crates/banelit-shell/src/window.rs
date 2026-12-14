@@ -269,6 +269,18 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
                         key: SpecialKey::Enter,
                         shift,
                     }),
+                    Key::Named(NamedKey::Escape) => Some(UiEvent::KeySpecial {
+                        key: SpecialKey::Escape,
+                        shift,
+                    }),
+                    Key::Named(NamedKey::ArrowUp) => Some(UiEvent::KeySpecial {
+                        key: SpecialKey::Up,
+                        shift,
+                    }),
+                    Key::Named(NamedKey::ArrowDown) => Some(UiEvent::KeySpecial {
+                        key: SpecialKey::Down,
+                        shift,
+                    }),
                     Key::Named(NamedKey::ArrowLeft) => Some(UiEvent::KeySpecial {
                         key: SpecialKey::Left,
                         shift,
@@ -342,6 +354,10 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
         if let Some(delay) = self.app.next_timer_delay_ms() {
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + std::time::Duration::from_millis(delay.max(1)),
+            ));
+        } else if !self.app.state.pending_fetches.is_empty() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + std::time::Duration::from_millis(16),
             ));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);

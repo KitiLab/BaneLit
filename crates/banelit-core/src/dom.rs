@@ -35,6 +35,7 @@ pub enum NodeKind {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: NodeId,
+    pub generation: u32,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     pub kind: NodeKind,
@@ -53,6 +54,8 @@ pub struct Document {
     pub root: NodeId,
     pub styles: Vec<StyleBlock>,
     pub scripts: Vec<String>,
+    pub module_scripts: Vec<String>,
+    free_list: Vec<usize>,
 }
 
 impl Default for Document {
@@ -66,6 +69,7 @@ impl Document {
         let root = NodeId(0);
         let node = Node {
             id: root,
+            generation: 0,
             parent: None,
             children: Vec::new(),
             kind: NodeKind::Document,
@@ -76,6 +80,42 @@ impl Document {
             root,
             styles: Vec::new(),
             scripts: Vec::new(),
+            module_scripts: Vec::new(),
+            free_list: Vec::new(),
+        }
+    }
+
+    pub fn live_node_count(&self) -> usize {
+        self.nodes.len() - self.free_list.len()
+    }
+
+    pub fn is_live(&self, id: NodeId) -> bool {
+        id.0 < self.nodes.len() && (id == self.root || self.nodes[id.0].parent.is_some())
+    }
+
+    fn alloc_node(&mut self, kind: NodeKind) -> NodeId {
+        if let Some(idx) = self.free_list.pop() {
+            let node_gen = self.nodes[idx].generation;
+            self.nodes[idx] = Node {
+                id: NodeId(idx),
+                generation: node_gen,
+                parent: None,
+                children: Vec::new(),
+                kind,
+                dirty: DirtyFlags::ALL,
+            };
+            NodeId(idx)
+        } else {
+            let id = NodeId(self.nodes.len());
+            self.nodes.push(Node {
+                id,
+                generation: 0,
+                parent: None,
+                children: Vec::new(),
+                kind,
+                dirty: DirtyFlags::ALL,
+            });
+            id
         }
     }
 
@@ -84,32 +124,16 @@ impl Document {
     }
 
     pub fn create_element(&mut self, tag: impl Into<String>) -> NodeId {
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(Node {
-            id,
-            parent: None,
-            children: Vec::new(),
-            kind: NodeKind::Element(ElementData {
-                tag: tag.into(),
-                id: None,
-                classes: Vec::new(),
-                attrs: BTreeMap::new(),
-            }),
-            dirty: DirtyFlags::ALL,
-        });
-        id
+        self.alloc_node(NodeKind::Element(ElementData {
+            tag: tag.into(),
+            id: None,
+            classes: Vec::new(),
+            attrs: BTreeMap::new(),
+        }))
     }
 
     pub fn create_text(&mut self, text: impl Into<String>) -> NodeId {
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(Node {
-            id,
-            parent: None,
-            children: Vec::new(),
-            kind: NodeKind::Text(text.into()),
-            dirty: DirtyFlags::ALL,
-        });
-        id
+        self.alloc_node(NodeKind::Text(text.into()))
     }
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
@@ -120,6 +144,30 @@ impl Document {
         self.nodes[child.0].parent = Some(parent);
         self.nodes[parent.0].children.push(child);
         self.mark_dirty(child, DirtyFlags::ALL);
+    }
+
+    pub fn insert_before(&mut self, parent: NodeId, new_child: NodeId, ref_child: Option<NodeId>) {
+        let Some(ref_id) = ref_child else {
+            self.append_child(parent, new_child);
+            return;
+        };
+        if let Some(old_parent) = self.nodes[new_child.0].parent {
+            self.nodes[old_parent.0]
+                .children
+                .retain(|&c| c != new_child);
+            self.mark_dirty(old_parent, DirtyFlags::ALL);
+        }
+        self.nodes[new_child.0].parent = Some(parent);
+        if let Some(pos) = self.nodes[parent.0]
+            .children
+            .iter()
+            .position(|&c| c == ref_id)
+        {
+            self.nodes[parent.0].children.insert(pos, new_child);
+        } else {
+            self.nodes[parent.0].children.push(new_child);
+        }
+        self.mark_dirty(new_child, DirtyFlags::ALL);
     }
 
     pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> bool {
@@ -269,12 +317,30 @@ impl Document {
         }
     }
 
-    pub fn clear_children(&mut self, parent: NodeId) {
+    pub fn clear_children(&mut self, parent: NodeId) -> Vec<NodeId> {
         let old = std::mem::take(&mut self.nodes[parent.0].children);
+        let mut freed = Vec::new();
         for c in old {
-            self.nodes[c.0].parent = None;
+            self.free_subtree(c, &mut freed);
         }
         self.mark_dirty(parent, DirtyFlags::ALL);
+        freed
+    }
+
+    fn free_subtree(&mut self, id: NodeId, freed: &mut Vec<NodeId>) {
+        if id == self.root {
+            return;
+        }
+        let children = std::mem::take(&mut self.nodes[id.0].children);
+        for c in children {
+            self.free_subtree(c, freed);
+        }
+        self.nodes[id.0].parent = None;
+        self.nodes[id.0].generation = self.nodes[id.0].generation.wrapping_add(1);
+        self.nodes[id.0].kind = NodeKind::Text(String::new());
+        self.nodes[id.0].dirty = DirtyFlags::default();
+        self.free_list.push(id.0);
+        freed.push(id);
     }
 
     pub fn serialize_inner_html(&self, id: NodeId) -> String {

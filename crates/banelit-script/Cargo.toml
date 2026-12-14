@@ -6,4 +6,4 @@ license.workspace = true
 
 [dependencies]
 banelit-core = { path = "../banelit-core" }
-rquickjs = "0.9"
+rquickjs = { version = "0.9", features = ["loader"] }

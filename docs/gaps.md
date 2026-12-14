@@ -38,12 +38,12 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 | Feature | Status | Code Reality |
 |---|---|---|
 | Engine (`QuickJsEngine`) | **working** | ES2023 via `rquickjs`; synchronous eval & event dispatch |
-| DOM queries (`document.getElementById`, `querySelector`, `createElement`) | **partial** | `querySelector` only handles `#id`, `.class`, `tag`; missing `querySelectorAll`, `createTextNode`, `document.body`, `document.head` |
-| Element properties & tree (`textContent`, `innerHTML`, `value`, `checked`, `disabled`, `scrollTop`, `getAttribute`, `setAttribute`, `removeAttribute`, `appendChild`, `removeChild`, `classList`) | **partial** | `innerHTML` parses strictly (throws `Error` on bad input); missing `outerHTML`, `children`, `parentNode`, `nextElementSibling`, `remove()`, `insertBefore()`, `replaceChildren()`, `dataset`, `style.*`, `focus()`, `blur()` |
-| Events (`addEventListener`, `click`, `input`, `change`) | **partial** | `addEventListener` registers JS callback; missing `removeEventListener`, bubbling/capture, `preventDefault()`, `stopPropagation()`, `KeyboardEvent`, `MouseEvent` coords, `submit`, `focus`/`blur` events, `DOMContentLoaded` |
+| DOM queries (`document.getElementById`, `querySelector`, `createElement`, `createElementNS`, `createTextNode`) | **partial** | `querySelector` only handles `#id`, `.class`, `tag`; missing `querySelectorAll`, `document.body`, `document.head` |
+| Element properties & tree (`textContent`, `innerHTML`, `value`, `checked`, `disabled`, `id`, `className`, `nodeType`, `data`, `childNodes`, `firstChild`, `nextSibling`, `parentNode`, `insertBefore`, `remove`, `attributes`, `scrollTop`, `getAttribute`, `setAttribute`, `removeAttribute`, `appendChild`, `removeChild`, `classList`) | **partial** | `innerHTML` parses strictly and frees detached nodes; missing `outerHTML`, `children`, `replaceChildren()`, `dataset`, `style.*`, `focus()`, `blur()` |
+| Events (`addEventListener`, `removeEventListener`, `click`, `input`, `change`) | **partial** | Cached node wrappers + `onclick`/`oninput`/`onchange`/`onscroll` props; missing bubbling/capture, `KeyboardEvent`, `MouseEvent` coords, `submit`, `focus`/`blur` events, `DOMContentLoaded` |
 | Timers & async (`setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `requestAnimationFrame`, `queueMicrotask`, `Promise` job queue) | **working** | QuickJS job queue drained after eval/events; `ShellRunner::about_to_wait` pumps timers via `ControlFlow::WaitUntil` |
 | Storage (`storage.getItem`, `setItem`, `removeItem`) | **partial** | Custom `storage` global (not `localStorage`/`sessionStorage`); TSV-backed; denied by default unless permitted |
-| Networking (`net.fetch`) | **partial** | Synchronous `curl` GET-only wrapper returning `{ok, text|error}`; missing standard `fetch()`, `POST`/`PUT`/`DELETE`, headers, JSON body, `WebSocket`, `EventSource` |
+| Networking (async `fetch(url)` & `net.fetch(url)`) | **partial** | Non-blocking `Promise`-based `fetch()` GET with `PermissionPolicy` + per-redirect checks; missing `POST`/`PUT`/`DELETE`, request headers, `WebSocket`, `EventSource` |
 | Errors & diagnostics (`console.log`) | **partial** | Only `console.log`; missing `console.warn`/`error`, `window.onerror`, `JSON`/`URL`/`TextEncoder` polyfills beyond QuickJS builtins |
 
 ---
@@ -69,7 +69,10 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 
 ## 5. Real Open-Source UI Probes
 
-- **TodoMVC excerpt**: now passes `HTML_OK` + `CSS_OK` (full `apps/todo/index.html` runs end-to-end: add, complete, filter, sort, delete).
+- **TodoMVC excerpt**: now passes `HTML_OK` + `CSS_OK` (full `apps/todo/index.html` runs end-to-end: add, complete, filter, `<select>` popup, delete).
 - **Card + Toolbar excerpt** (`flex-wrap`, `border-bottom`, `inline-block`, `text-decoration: underline`, `cursor`, `<label for="...">`, `<input type="checkbox">`):
   - Passes `HTML_OK (nodes=23)`; next blocker `CSS_ERR: unsupported CSS property cursor`.
+- **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js`)**:
+  - Counter app (`h`, `render`, `useState`, `onClick`) renders `Count: 0` and re-renders to `Count: 1` on click.
+  - Remaining framework blockers: `el.style.*` (inline style objects), `importmap` / npm bare-specifier resolution in `<script type="module">` without explicit registration, `Event` bubbling, and `document.createDocumentFragment`.
 

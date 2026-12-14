@@ -43,7 +43,10 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 
 ## JavaScript Host API (M3)
 - `document.getElementById(id)`, `document.querySelector(sel)`, `document.createElement(tag)`
-- `el.textContent`, `el.innerHTML` (strictly validated; throws `Error` on unsupported HTML/inline `style`), `el.value`, `el.checked`, `el.disabled`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.setAttribute(k, v)`, `el.getAttribute(k)`, `el.appendChild(c)`, `el.removeChild(c)`, `el.addEventListener(type, fn)`
+- `el.textContent`, `el.innerHTML` (strictly validated; throws `Error` on unsupported HTML/inline `style`), `el.value`, `el.checked`, `el.disabled`, `el.id`, `el.className`, `el.nodeType`, `el.data`, `el.childNodes`, `el.firstChild`, `el.nextSibling`, `el.parentNode`, `el.attributes`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.getAttribute(k)`, `el.setAttribute(k, v)`, `el.removeAttribute(k)`, `el.appendChild(c)`, `el.insertBefore(c, r)`, `el.removeChild(c)`, `el.remove()`, `el.addEventListener(type, fn)`, `el.removeEventListener(type, fn)`
+- `document.createElementNS(ns, tag)`, `document.createTextNode(text)`
+- ES modules: `<script type="module">` (`import` / `export`)
+- `fetch(url)` (async `Promise`-based, non-blocking, host-allowlisted with per-redirect checks)
 - `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `requestAnimationFrame`, `cancelAnimationFrame`
 - `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)
 - `console.log(...)`
