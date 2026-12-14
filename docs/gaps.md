@@ -73,6 +73,6 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 - **Card + Toolbar excerpt** (`flex-wrap`, `border-bottom`, `inline-block`, `text-decoration: underline`, `cursor`, `<label for="...">`, `<input type="checkbox">`):
   - Passes `HTML_OK (nodes=23)`; next blocker `CSS_ERR: unsupported CSS property cursor`.
 - **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js`)**:
-  - Counter app (`h`, `render`, `useState`, `onClick`) renders `Count: 0` and re-renders to `Count: 1` on click.
-  - Remaining framework blockers: `el.style.*` (inline style objects), `importmap` / npm bare-specifier resolution in `<script type="module">` without explicit registration, `Event` bubbling, and `document.createDocumentFragment`.
+  - Multi-file `apps/preact-todo/` (`importmap`, `TodoItem`, `FilterBar`, `useState`, keyed list, checkbox/radio/select) runs end-to-end (add, toggle, filter, delete) and bundles into a single `.app`.
+  - Remaining framework blockers: `el.style.*` (inline style objects), `Event` bubbling, and `document.createDocumentFragment`.
 

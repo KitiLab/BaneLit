@@ -302,10 +302,16 @@ pub fn parse_html(file: &str, src: &str) -> Result<Document> {
                 if !closed {
                     return Err(sc.err(sl, scol, "unclosed `<script>` element", "add `</script>`"));
                 }
-                if doc.get_attribute(node, "type") == Some("module") {
-                    doc.module_scripts.push(js_text);
-                } else {
-                    doc.scripts.push(js_text);
+                match doc.get_attribute(node, "type") {
+                    Some("importmap") => doc.import_maps.push(js_text),
+                    Some("module") => {
+                        if let Some(src) = doc.get_attribute(node, "src").map(str::to_string) {
+                            doc.module_scripts.push(format!("import {src:?};"));
+                        } else {
+                            doc.module_scripts.push(js_text);
+                        }
+                    }
+                    _ => doc.scripts.push(js_text),
                 }
                 continue;
             }

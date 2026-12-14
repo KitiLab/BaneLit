@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>BaneLit Preact Todo</title>
+<style>
+  html { min-height: 100%; background: #f8fafc; }
+  body { box-sizing: border-box; min-height: 100%; background: #f8fafc; padding: 24px; color: #0f172a; }
+  .panel { position: relative; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; max-width: 560px; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); }
+  .badge { position: absolute; top: 16px; right: 16px; display: inline-block; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 12px; }
+  h1 { font-size: 20px; margin-bottom: 12px; color: #0f172a; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+  .text-inp { flex-grow: 1; padding: 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 14px; background: #ffffff; color: #0f172a; }
+  .btn { padding: 8px 14px; border: 1px solid #2563eb; border-radius: 6px; background: #2563eb; color: #ffffff; font-size: 14px; }
+  .btn:hover { background: #1d4ed8; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 13px; }
+  .filter-opt { display: flex; align-items: center; gap: 4px; }
+  .item { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+  .item-left { display: flex; align-items: center; gap: 8px; }
+  .done { text-decoration: line-through; color: #64748b; }
+  .del-btn { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; font-size: 12px; padding: 4px 8px; border-radius: 4px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "preact": "./vendor/preact.module.js",
+    "preact/hooks": "./vendor/hooks.module.js"
+  }
+}
+</script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

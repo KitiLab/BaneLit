@@ -229,7 +229,8 @@ fn redraw_10000_times_keeps_node_count_and_memory_flat() {
     let n = 0;
     document.getElementById("tick").addEventListener("click", () => {
       n++;
-      document.getElementById("list").innerHTML = "<span>Item " + n + "</span>";
+      document.getElementById("list").innerHTML = "<span id=\"it\">Item " + n + "</span>";
+      document.getElementById("it").addEventListener("click", () => {});
     });
   </script>
 </body></html>"#;
@@ -251,6 +252,13 @@ fn redraw_10000_times_keeps_node_count_and_memory_flat() {
     app.render_if_needed();
     let baseline_live = app.state.doc.live_node_count();
     let baseline_cap = app.state.doc.nodes.len();
+    let baseline_rss = current_rss_kb();
+    let baseline_js_objs = app
+        .js
+        .as_any()
+        .downcast_ref::<banelit_script::QuickJsEngine>()
+        .map(|q| q.memory_usage().obj_count)
+        .unwrap_or(0);
 
     for _ in 0..10_000 {
         app.js
@@ -261,5 +269,87 @@ fn redraw_10000_times_keeps_node_count_and_memory_flat() {
     assert_eq!(app.state.doc.live_node_count(), baseline_live);
     assert_eq!(app.state.doc.nodes.len(), baseline_cap);
     assert_eq!(app.styles.len(), baseline_cap);
+    if let Some(q) = app
+        .js
+        .as_any()
+        .downcast_ref::<banelit_script::QuickJsEngine>()
+    {
+        let after_objs = q.memory_usage().obj_count;
+        assert!(
+            after_objs <= baseline_js_objs + 64,
+            "JS object count grew: {baseline_js_objs} -> {after_objs}"
+        );
+    }
+    let after_rss = current_rss_kb();
+    if baseline_rss > 0 && after_rss > 0 {
+        assert!(
+            after_rss <= baseline_rss + 8192,
+            "process RSS grew: {baseline_rss} KB -> {after_rss} KB"
+        );
+    }
     let _ = std::fs::remove_file(&storage);
+}
+
+#[test]
+fn preact_todo_multifile_app_works_end_to_end() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/preact-todo/index.html");
+    let flush = |a: &mut BaneLitApp| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.pump_async();
+        a.render_if_needed();
+    };
+    let badge_text = |a: &BaneLitApp| -> String {
+        let id = a.state.doc.get_element_by_id("count-badge").unwrap();
+        let tid = a.state.doc.node(id).children[0];
+        match &a.state.doc.node(tid).kind {
+            banelit_core::dom::NodeKind::Text(t) => t.clone(),
+            _ => String::new(),
+        }
+    };
+    assert_eq!(badge_text(&app), "1 left");
+
+    // 1. Add item "Ship Preact"
+    assert!(app.click_by_role_and_label("textbox", "New task"));
+    for ch in "Ship Preact".chars() {
+        app.handle_event(UiEvent::KeyChar { ch });
+    }
+    assert!(app.click_by_role_and_label("button", "Add"));
+    flush(&mut app);
+    assert_eq!(badge_text(&app), "2 left");
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
+
+    // 2. Toggle item #2 ("Test Preact hooks")
+    let chk2 = app.state.doc.get_element_by_id("chk-2").unwrap();
+    assert!(app.click_node(chk2));
+    flush(&mut app);
+    assert_eq!(badge_text(&app), "1 left");
+
+    // 3. Filter Active -> only lbl-3 visible
+    let f_act = app.state.doc.get_element_by_id("f-active").unwrap();
+    assert!(app.click_node(f_act));
+    flush(&mut app);
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
+    assert!(app.state.doc.get_element_by_id("lbl-1").is_none());
+
+    // 4. Filter All -> delete item #3
+    let f_all = app.state.doc.get_element_by_id("f-all").unwrap();
+    assert!(app.click_node(f_all));
+    flush(&mut app);
+    let del3 = app.state.doc.get_element_by_id("del-3").unwrap();
+    assert!(app.click_node(del3));
+    flush(&mut app);
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_none());
+    assert_eq!(badge_text(&app), "0 left");
+}
+
+fn current_rss_kb() -> u64 {
+    let pid = std::process::id().to_string();
+    std::process::Command::new("ps")
+        .args(["-p", &pid, "-o", "rss="])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0)
 }

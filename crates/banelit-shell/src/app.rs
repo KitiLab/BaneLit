@@ -84,6 +84,29 @@ impl BaneLitApp {
         host: Box<dyn Host>,
         permissions: banelit_core::permissions::PermissionPolicy,
     ) -> Result<Self> {
+        Self::from_html_with_modules(
+            file,
+            html,
+            storage_path,
+            width,
+            height,
+            host,
+            permissions,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_html_with_modules(
+        file: &str,
+        html: &str,
+        storage_path: PathBuf,
+        width: u32,
+        height: u32,
+        host: Box<dyn Host>,
+        permissions: banelit_core::permissions::PermissionPolicy,
+        modules: &[(String, String)],
+    ) -> Result<Self> {
         let bench = std::env::var_os("BANELIT_BENCH_STARTUP").is_some();
         let t_all = std::time::Instant::now();
         let t0 = std::time::Instant::now();
@@ -96,12 +119,27 @@ impl BaneLitApp {
 
         let scripts = doc.scripts.clone();
         let module_scripts = doc.module_scripts.clone();
+        let import_maps = doc.import_maps.clone();
         let t1 = std::time::Instant::now();
         let mut state = ScriptState::new(doc, host, storage_path);
         state.permissions = permissions;
         let mut js = QuickJsEngine::new().map_err(|e| {
             banelit_diag::Diagnostic::new(file, 1, 1, e, "check QuickJS initialization")
         })?;
+        if let Some(parent) = std::path::Path::new(file)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            js.set_base_dir(parent.to_path_buf());
+        }
+        for (name, code) in modules {
+            js.register_module(name, code);
+        }
+        for imap in &import_maps {
+            js.add_import_map_json(imap).map_err(|e| {
+                banelit_diag::Diagnostic::new(file, 1, 1, e, "fix <script type=\"importmap\"> JSON")
+            })?;
+        }
         for script in &scripts {
             js.eval(script, &mut state).map_err(|e| {
                 banelit_diag::Diagnostic::new(file, 1, 1, e, "fix JavaScript syntax/runtime error")

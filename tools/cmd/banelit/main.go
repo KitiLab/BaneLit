@@ -4,16 +4,24 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"embed"
 	"encoding/binary"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strings"
 	"time"
 )
 
 const appFooterMagic = "BANELIT!"
+const pkgFooterMagic = "BLPKG01!"
+
+//go:embed all:templates/preact
+var preactTemplateFS embed.FS
 
 func main() {
 	if len(os.Args) < 2 {
@@ -52,10 +60,39 @@ func usage() {
 }
 
 func cmdNew(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool new <dir>")
+	template := ""
+	dir := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--template" && i+1 < len(args) {
+			template = args[i+1]
+			i++
+		} else if dir == "" {
+			dir = args[i]
+		}
 	}
-	dir := args[0]
+	if dir == "" {
+		return fmt.Errorf("usage: banelit-tool new [--template preact] <dir>")
+	}
+	if template == "preact" {
+		return fs.WalkDir(preactTemplateFS, "templates/preact", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel := strings.TrimPrefix(p, "templates/preact")
+			rel = strings.TrimPrefix(rel, "/")
+			dst := filepath.Join(dir, rel)
+			if d.IsDir() {
+				return os.MkdirAll(dst, 0o755)
+			}
+			data, err := preactTemplateFS.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(dst, data, 0o644)
+		})
+	} else if template != "" {
+		return fmt.Errorf("unknown template %q (supported: preact)", template)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -186,14 +223,68 @@ func cmdBuild(args []string) error {
 	if err != nil {
 		return err
 	}
-	var footer [16]byte
-	binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
-	copy(footer[8:16], appFooterMagic)
 
-	out := make([]byte, 0, len(binBytes)+len(appBytes)+16)
-	out = append(out, binBytes...)
-	out = append(out, appBytes...)
-	out = append(out, footer[:]...)
+	type modEntry struct {
+		name string
+		code []byte
+	}
+	var mods []modEntry
+	appDir := filepath.Dir(appPath)
+	_ = filepath.WalkDir(appDir, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(p))
+		if ext != ".js" && ext != ".mjs" {
+			return nil
+		}
+		rel, rerr := filepath.Rel(appDir, p)
+		if rerr != nil {
+			return nil
+		}
+		data, rerr := os.ReadFile(p)
+		if rerr == nil {
+			mods = append(mods, modEntry{name: filepath.ToSlash(rel), code: data})
+		}
+		return nil
+	})
+	sort.Slice(mods, func(i, j int) bool { return mods[i].name < mods[j].name })
+
+	var out []byte
+	if len(mods) == 0 {
+		var footer [16]byte
+		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
+		copy(footer[8:16], appFooterMagic)
+
+		out = make([]byte, 0, len(binBytes)+len(appBytes)+16)
+		out = append(out, binBytes...)
+		out = append(out, appBytes...)
+		out = append(out, footer[:]...)
+	} else {
+		var modsBuf []byte
+		var u32 [4]byte
+		binary.LittleEndian.PutUint32(u32[:], uint32(len(mods)))
+		modsBuf = append(modsBuf, u32[:]...)
+		for _, m := range mods {
+			nb := []byte(m.name)
+			binary.LittleEndian.PutUint32(u32[:], uint32(len(nb)))
+			modsBuf = append(modsBuf, u32[:]...)
+			modsBuf = append(modsBuf, nb...)
+			binary.LittleEndian.PutUint32(u32[:], uint32(len(m.code)))
+			modsBuf = append(modsBuf, u32[:]...)
+			modsBuf = append(modsBuf, m.code...)
+		}
+		var footer [24]byte
+		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
+		binary.LittleEndian.PutUint64(footer[8:16], uint64(len(modsBuf)))
+		copy(footer[16:24], pkgFooterMagic)
+
+		out = make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+24)
+		out = append(out, binBytes...)
+		out = append(out, appBytes...)
+		out = append(out, modsBuf...)
+		out = append(out, footer[:]...)
+	}
 	if err := os.WriteFile(outPath, out, 0o755); err != nil {
 		return err
 	}

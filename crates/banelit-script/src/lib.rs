@@ -31,6 +31,7 @@ pub struct ScriptState {
     pub timers: Vec<TimerEntry>,
     pub next_timer_id: u32,
     pub pending_fetches: Vec<(usize, Receiver<Result<String, String>>)>,
+    pub freed_nodes: Vec<usize>,
 }
 
 impl ScriptState {
@@ -47,6 +48,7 @@ impl ScriptState {
             timers: Vec::new(),
             next_timer_id: 1,
             pending_fetches: Vec::new(),
+            freed_nodes: Vec::new(),
         }
     }
 
@@ -108,6 +110,7 @@ fn load_storage(host: &mut dyn Host, path: &Path) -> BTreeMap<String, String> {
 
 /// Swappable JavaScript engine trait.
 pub trait JsEngine {
+    fn as_any(&self) -> &dyn std::any::Any;
     fn eval(&mut self, code: &str, state: &mut ScriptState) -> Result<(), String>;
     fn eval_module(
         &mut self,
@@ -152,6 +155,8 @@ fn enter_state(state: &mut ScriptState) -> StateGuard {
 #[derive(Clone, Default)]
 struct MemModuleLoader {
     modules: Arc<Mutex<BTreeMap<String, String>>>,
+    import_map: Arc<Mutex<BTreeMap<String, String>>>,
+    base_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn normalize_module_path(base: &str, name: &str) -> String {
@@ -174,6 +179,19 @@ fn normalize_module_path(base: &str, name: &str) -> String {
     parts.join("/")
 }
 
+impl MemModuleLoader {
+    fn resolve_disk_path(&self, rel: &str) -> Option<PathBuf> {
+        let base = self.base_dir.lock().unwrap().clone()?;
+        let canon_base = std::fs::canonicalize(&base).ok()?;
+        let candidate = std::fs::canonicalize(canon_base.join(rel)).ok()?;
+        if candidate.starts_with(&canon_base) && candidate.is_file() {
+            Some(candidate)
+        } else {
+            None
+        }
+    }
+}
+
 impl Resolver for MemModuleLoader {
     fn resolve<'js>(
         &mut self,
@@ -181,9 +199,15 @@ impl Resolver for MemModuleLoader {
         base: &str,
         name: &str,
     ) -> rquickjs::Result<String> {
-        let norm = normalize_module_path(base, name);
-        let guard = self.modules.lock().unwrap();
-        if guard.contains_key(&norm) {
+        let norm = if let Some(mapped) = self.import_map.lock().unwrap().get(name).cloned() {
+            normalize_module_path("", &mapped)
+        } else {
+            normalize_module_path(base, name)
+        };
+        if self.modules.lock().unwrap().contains_key(&norm) {
+            return Ok(norm);
+        }
+        if self.resolve_disk_path(&norm).is_some() {
             return Ok(norm);
         }
         Err(rquickjs::Error::new_resolving(base, name))
@@ -196,13 +220,16 @@ impl Loader for MemModuleLoader {
         ctx: &Ctx<'js>,
         name: &str,
     ) -> rquickjs::Result<Module<'js, rquickjs::module::Declared>> {
-        let code = self
-            .modules
-            .lock()
-            .unwrap()
-            .get(name)
-            .cloned()
-            .ok_or_else(|| rquickjs::Error::new_loading(name))?;
+        let mem = self.modules.lock().unwrap().get(name).cloned();
+        let code = match mem {
+            Some(c) => c,
+            None => {
+                let path = self
+                    .resolve_disk_path(name)
+                    .ok_or_else(|| rquickjs::Error::new_loading(name))?;
+                std::fs::read_to_string(path).map_err(|_| rquickjs::Error::new_loading(name))?
+            }
+        };
         Module::declare(ctx.clone(), name, code)
     }
 }
@@ -498,15 +525,22 @@ impl QuickJsEngine {
                             Ok(freed) => {
                                 if !freed.is_empty() {
                                     let freed_set: std::collections::BTreeSet<usize> =
-                                        freed.into_iter().map(|n| n.0).collect();
+                                        freed.iter().map(|n| n.0).collect();
                                     st.listeners
                                         .retain(|&(nid, _), _| !freed_set.contains(&nid));
+                                    st.freed_nodes.extend(freed.into_iter().map(|n| n.0));
                                 }
                                 String::new()
                             }
                             Err(d) => d.to_string(),
                         }
                     })
+                })?,
+            )?;
+            g.set(
+                "__bl_drain_freed",
+                Function::new(ctx.clone(), || -> Vec<i32> {
+                    with_state(|st| st.freed_nodes.drain(..).map(|n| n as i32).collect())
                 })?,
             )?;
             g.set(
@@ -779,15 +813,44 @@ impl QuickJsEngine {
             .unwrap()
             .insert(name.trim_start_matches('/').to_string(), code.to_string());
     }
+
+    pub fn set_base_dir(&mut self, dir: PathBuf) {
+        *self.loader.base_dir.lock().unwrap() = Some(dir);
+    }
+
+    pub fn add_import_map_json(&mut self, json: &str) -> Result<(), String> {
+        self.ctx
+            .with(|ctx| -> rquickjs::Result<()> {
+                let val = ctx.json_parse(json)?;
+                if let Some(obj) = val.as_object()
+                    && let Ok(imports) = obj.get::<_, rquickjs::Object>("imports")
+                {
+                    let mut map = self.loader.import_map.lock().unwrap();
+                    for (k, v) in imports.props::<String, String>().flatten() {
+                        map.insert(k, v);
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| format!("invalid importmap JSON: {e}"))
+    }
+
+    pub fn memory_usage(&self) -> rquickjs::qjs::JSMemoryUsage {
+        self._rt.memory_usage()
+    }
 }
 
 impl QuickJsEngine {
-    fn drain_jobs(&self) {
+    fn drain_jobs(&self) -> Result<(), String> {
         while self._rt.is_job_pending() {
-            if self._rt.execute_pending_job().is_err() {
-                break;
+            if let Err(_e) = self._rt.execute_pending_job() {
+                let msg = self
+                    .ctx
+                    .with(|c| format_qjs_err(&c, rquickjs::Error::Exception));
+                return Err(format!("js job error: {msg}"));
             }
         }
+        Ok(())
     }
 }
 
@@ -809,14 +872,17 @@ fn format_qjs_err<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> String {
 }
 
 impl JsEngine for QuickJsEngine {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn eval(&mut self, code: &str, state: &mut ScriptState) -> Result<(), String> {
         let _guard = enter_state(state);
-        let res = self.ctx.with(|ctx| {
+        self.ctx.with(|ctx| {
             ctx.eval::<(), _>(code)
                 .map_err(|e| format!("js error: {}", format_qjs_err(&ctx, e)))
-        });
-        self.drain_jobs();
-        res
+        })?;
+        self.drain_jobs()
     }
 
     fn eval_module(
@@ -826,13 +892,12 @@ impl JsEngine for QuickJsEngine {
         state: &mut ScriptState,
     ) -> Result<(), String> {
         let _guard = enter_state(state);
-        let res = self.ctx.with(|ctx| {
+        self.ctx.with(|ctx| {
             Module::evaluate(ctx.clone(), name, code)
                 .and_then(|p| p.finish::<()>())
                 .map_err(|e| format!("js module error: {}", format_qjs_err(&ctx, e)))
-        });
-        self.drain_jobs();
-        res
+        })?;
+        self.drain_jobs()
     }
 
     fn dispatch_event(
@@ -856,7 +921,7 @@ impl JsEngine for QuickJsEngine {
                 .with(|ctx| ctx.eval::<(), _>(call.as_str()))
                 .map_err(|e| format!("js event error: {e}"))?;
         }
-        self.drain_jobs();
+        self.drain_jobs()?;
         Ok(())
     }
 
@@ -917,7 +982,7 @@ impl JsEngine for QuickJsEngine {
                 .with(|ctx| ctx.eval::<(), _>(call.as_str()))
                 .map_err(|e| format!("js timer error: {e}"))?;
         }
-        self.drain_jobs();
+        self.drain_jobs()?;
         Ok(true)
     }
 }
@@ -972,7 +1037,34 @@ fn query_selector(doc: &Document, sel: &str) -> Option<NodeId> {
 
 const DOM_SHIM: &str = r#"
 const __bl_cbs = [];
+const __bl_free_cbs = [];
 const __bl_nodes = {};
+function __bl_alloc_cb(fn) {
+  if (__bl_free_cbs.length > 0) {
+    const idx = __bl_free_cbs.pop();
+    __bl_cbs[idx] = fn;
+    return idx;
+  }
+  const idx = __bl_cbs.length;
+  __bl_cbs.push(fn);
+  return idx;
+}
+function __bl_prune_nodes() {
+  const ids = __bl_drain_freed();
+  for (let i = 0; i < ids.length; i++) {
+    const el = __bl_nodes[ids[i]];
+    if (el) {
+      if (el.__bl_cb_ids) {
+        for (let j = 0; j < el.__bl_cb_ids.length; j++) {
+          const cid = el.__bl_cb_ids[j];
+          __bl_cbs[cid] = null;
+          __bl_free_cbs.push(cid);
+        }
+      }
+      delete __bl_nodes[ids[i]];
+    }
+  }
+}
 function __bl_wrap(id) {
   if (id < 0) return null;
   if (__bl_nodes[id]) return __bl_nodes[id];
@@ -1005,6 +1097,7 @@ function __bl_wrap(id) {
     set innerHTML(v) {
       const err = __bl_set_inner_html(this._id, String(v));
       if (err) throw new Error(err);
+      __bl_prune_nodes();
     },
     get value() { return __bl_get_attr(this._id, "value") || ""; },
     set value(v) { __bl_set_attr(this._id, "value", String(v)); },
@@ -1026,11 +1119,21 @@ function __bl_wrap(id) {
     appendChild(c) { if (c && c._id >= 0) __bl_append(this._id, c._id); return c; },
     insertBefore(c, r) { if (c && c._id >= 0) __bl_insert_before(this._id, c._id, r ? r._id : -1); return c; },
     removeChild(c) { if (c && c._id >= 0) __bl_remove(this._id, c._id); return c; },
+    contains(other) {
+      if (!other || other._id < 0) return false;
+      let cur = other._id;
+      while (cur >= 0) {
+        if (cur === this._id) return true;
+        cur = __bl_get_parent(cur);
+      }
+      return false;
+    },
     remove() { const p = __bl_get_parent(this._id); if (p >= 0) __bl_remove(p, this._id); },
     addEventListener(ev, fn) {
-      const idx = __bl_cbs.length;
-      __bl_cbs.push(fn);
+      const idx = __bl_alloc_cb(fn);
       fn.__bl_id = idx;
+      if (!this.__bl_cb_ids) this.__bl_cb_ids = [];
+      this.__bl_cb_ids.push(idx);
       __bl_add_listener(this._id, String(ev), idx);
     },
     removeEventListener(ev, fn) {

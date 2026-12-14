@@ -17,7 +17,7 @@ use banelit_shell::{BaneLitApp, load_events, run_window};
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        if let Some(html) = read_embedded_app() {
+        if let Some((html, modules)) = read_embedded_app() {
             let storage_path = env::current_exe()
                 .unwrap_or_else(|_| PathBuf::from("app"))
                 .with_extension("storage.tsv");
@@ -25,7 +25,7 @@ fn main() {
                 storage: true,
                 ..Default::default()
             };
-            let app = BaneLitApp::from_html_with_permissions(
+            let app = BaneLitApp::from_html_with_modules(
                 "embedded.html",
                 &html,
                 storage_path,
@@ -33,6 +33,7 @@ fn main() {
                 720,
                 Box::new(NativeHost::default()),
                 perms,
+                &modules,
             )
             .unwrap_or_else(|d| {
                 eprintln!("{d}");
@@ -236,7 +237,7 @@ fn cmd_run(args: &[String]) {
     }
 }
 
-fn read_embedded_app() -> Option<String> {
+fn read_embedded_app() -> Option<(String, Vec<(String, String)>)> {
     use std::io::{Read, Seek, SeekFrom};
     let exe = env::current_exe().ok()?;
     let mut f = fs::File::open(exe).ok()?;
@@ -247,17 +248,57 @@ fn read_embedded_app() -> Option<String> {
     f.seek(SeekFrom::End(-16)).ok()?;
     let mut footer = [0u8; 16];
     f.read_exact(&mut footer).ok()?;
-    if &footer[8..] != b"BANELIT!" {
+    if &footer[8..] == b"BANELIT!" {
+        let len = u64::from_le_bytes(footer[..8].try_into().ok()?);
+        if len + 16 > file_len {
+            return None;
+        }
+        f.seek(SeekFrom::End(-(16 + len as i64))).ok()?;
+        let mut buf = vec![0u8; len as usize];
+        f.read_exact(&mut buf).ok()?;
+        return Some((String::from_utf8(buf).ok()?, Vec::new()));
+    }
+    if &footer[8..] == b"BLPKG01!" && file_len >= 24 {
+        f.seek(SeekFrom::End(-24)).ok()?;
+        let mut hdr = [0u8; 24];
+        f.read_exact(&mut hdr).ok()?;
+        let html_len = u64::from_le_bytes(hdr[0..8].try_into().ok()?);
+        let mods_len = u64::from_le_bytes(hdr[8..16].try_into().ok()?);
+        let total = 24u64.checked_add(html_len)?.checked_add(mods_len)?;
+        if total > file_len {
+            return None;
+        }
+        f.seek(SeekFrom::End(-(total as i64))).ok()?;
+        let mut html_buf = vec![0u8; html_len as usize];
+        f.read_exact(&mut html_buf).ok()?;
+        let mut mods_buf = vec![0u8; mods_len as usize];
+        f.read_exact(&mut mods_buf).ok()?;
+        let html = String::from_utf8(html_buf).ok()?;
+        let mods = decode_modules_blob(&mods_buf)?;
+        return Some((html, mods));
+    }
+    None
+}
+
+fn decode_modules_blob(buf: &[u8]) -> Option<Vec<(String, String)>> {
+    if buf.len() < 4 {
         return None;
     }
-    let len = u64::from_le_bytes(footer[..8].try_into().ok()?);
-    if len + 16 > file_len {
-        return None;
+    let count = u32::from_le_bytes(buf[0..4].try_into().ok()?) as usize;
+    let mut pos = 4usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let nlen = u32::from_le_bytes(buf.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        let name = String::from_utf8(buf.get(pos..pos + nlen)?.to_vec()).ok()?;
+        pos += nlen;
+        let clen = u32::from_le_bytes(buf.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        let code = String::from_utf8(buf.get(pos..pos + clen)?.to_vec()).ok()?;
+        pos += clen;
+        out.push((name, code));
     }
-    f.seek(SeekFrom::End(-(16 + len as i64))).ok()?;
-    let mut buf = vec![0u8; len as usize];
-    f.read_exact(&mut buf).ok()?;
-    String::from_utf8(buf).ok()
+    Some(out)
 }
 
 fn cmd_inspect(args: &[String]) {

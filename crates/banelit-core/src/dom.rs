@@ -55,6 +55,7 @@ pub struct Document {
     pub styles: Vec<StyleBlock>,
     pub scripts: Vec<String>,
     pub module_scripts: Vec<String>,
+    pub import_maps: Vec<String>,
     free_list: Vec<usize>,
 }
 
@@ -81,6 +82,7 @@ impl Document {
             styles: Vec::new(),
             scripts: Vec::new(),
             module_scripts: Vec::new(),
+            import_maps: Vec::new(),
             free_list: Vec::new(),
         }
     }
