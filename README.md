@@ -23,7 +23,7 @@
 
 Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that vary across platforms. BaneLit takes a different path:
 
-- **One small executable (~3.14 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
+- **One small executable (~3.22 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
 - **Deterministic by design**: 26.6 fixed-point layout (`Fx`), integer-only Rust sRGB rasterizer, and an embedded open-source font (`JetBrainsMono-Regular.ttf`). No floats affect pixel output.
 - **Record & replay**: Every external input (time, randomness, files, UI events) passes through one `Host` trait for deterministic session replay.
 - **Strict subset, zero silent slop**: Unsupported HTML/CSS is rejected at parse time with a diagnostic (`file:line:col`, reason, suggested fix).
@@ -117,16 +117,16 @@ flowchart LR
 ## Benchmarks (Notes App, macOS)
 
 - **Machine**: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz, macOS 26.7.3 (`x86_64`), `1280x720` `.app` bundles.
-- **Versions**: BaneLit `0.3.0` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
+- **Versions**: BaneLit `0.4.0` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
 - **Method**: Release builds, 10 runs in alternating order, external `Popen` to `NOTES_VISIBLE` after first painted frame, `footprint` summed across all spawned processes ([bench/REPORT.md](bench/REPORT.md)).
 
 | Metric | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app Bundle Size** | **3.14 MB** | 4.01 MB | 248.74 MB |
-| **First Launch (Run 1)** | **424.10 ms** | 2187.63 ms | 795.66 ms |
-| **Repeat Launch (Runs 2–10 median)** | **300.71 ms** `[296.99..323.61]` | 762.72 ms `[741.06..883.69]` | 780.80 ms `[762.53..852.67]` |
-| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..25.0]` | 59.6 MB `[53.2..64.3]` | 96.0 MB `[96.0..96.0]` |
-| **Idle CPU (5s settled)** | **0.00%** `[0.00..0.20]` | 0.40% `[0.20..0.60]` | 0.30% `[0.20..0.60]` |
+| **.app Bundle Size** | **3.22 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **772.47 ms** | 1504.03 ms | 1157.48 ms |
+| **Repeat Launch (Runs 2–10 median)** | **343.12 ms** `[281.08..447.43]` | 969.27 ms `[727.83..1214.79]` | 874.51 ms `[680.68..1004.35]` |
+| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..29.0]` | 57.7 MB `[55.2..66.3]` | 96.0 MB `[95.0..97.0]` |
+| **Idle CPU (5s settled)** | **0.00%** `[0.00..1.60]` | 0.40% `[0.20..1.80]` | 0.10% `[0.00..4.20]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
@@ -135,7 +135,7 @@ flowchart LR
 
 ### Limits of These Benchmarks
 - Single Intel Mac only; ARM64 Macs, Linux, and Windows are not yet measured.
-- `BaneLitNotes.app` repeat cold start (`300.71 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
+- `BaneLitNotes.app` repeat cold start (`343.12 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
 - `TauriNotes.app` omitted `.icns` (`4.01 MB` binary + `Info.plist`).
 - BaneLit ran 10,000-row virtualized scroll at `p99 = 2.33 ms` (`dom_nodes=65`, `laid_out_boxes=31`, `painted_rows=30`) via `banelit bench-rows 10000`.
 
@@ -154,8 +154,8 @@ flowchart LR
 
 | Runtime | Renderer | Bundle Size | Memory (Notes) | Cross-OS Pixel Identity | License |
 |---|---|---:|---:|---|---|
-| **BaneLit** | Own integer Rust rasterizer | **3.14 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
-| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 59.6 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
+| **BaneLit** | Own integer Rust rasterizer | **3.22 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
+| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 57.7 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
 | **Electron** | Bundled Chromium + Node.js | 248.74 MB | 96.0 MB | High (Chromium) | MIT |
 | **Sciter** | Own C++ engine | ~5–10 MB | ~20–40 MB | High | Proprietary / Commercial |
 | **Blitz** | `stylo` + `taffy` + `vello`/`anyrender` | Varies | Varies | Depends on backend | MIT OR Apache-2.0 |
