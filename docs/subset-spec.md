@@ -9,7 +9,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Media & Vector (v0.2): `<img>` (`src`, `alt`, `width`, `height` — PNG/JPEG), `<svg>` (`viewBox`, `width`, `height`), `<rect>` (`x`, `y`, `width`, `height`, `rx`, `fill`, `stroke`, `stroke-width`), `<circle>` (`cx`, `cy`, `r`, `fill`, `stroke`, `stroke-width`), `<line>` (`x1`, `y1`, `x2`, `y2`, `stroke`, `stroke-width`), `<path>` (`d` with `M/L/H/V/Q/C/Z`, `fill`, `stroke`, `stroke-width`).
 - Interactive/Controls: `<button>`, `<input>` (`type="text"`), `<textarea>`, `<dialog>`.
 - Data/M5: `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
-- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `value`, `placeholder`, `disabled`, `open`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
+- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `value`, `placeholder`, `disabled`, `open`, `dir`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
 - Entities: `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`.
 
 ## CSS Subset
@@ -24,7 +24,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 
 ### Cascade & Specificity
 - Specificity `(id, class+pseudo, type)`, source order tiebreak.
-- Inherited properties: `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `visibility`.
+- Inherited properties: `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `direction`, `visibility`.
 
 ### Units & Values
 - Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `%` (where specified), `0`.
@@ -37,7 +37,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Grid (v0.4): `display: grid`, `grid-template-columns` (`<px>`, `<n>fr`, `repeat(N, <track>)`), `gap`.
 - Positioning & Overflow: `overflow` (`visible` | `hidden` | `scroll`), `visibility` (`visible` | `hidden`).
 - Visual: `background-color`, `color`, `opacity` (0..1 -> 0..255), `border-radius` (single px).
-- Typography: `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`).
+- Typography & Bidi: `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`), `direction` (`ltr` | `rtl`).
 
 ## JavaScript Host API (M3)
 - `document.getElementById(id)`, `document.querySelector(sel)`, `document.createElement(tag)`

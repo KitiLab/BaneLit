@@ -1,6 +1,6 @@
 use banelit_core::css::{
-    AlignItems, BoxSizing, ComputedStyle, Display, Edges, FlexDirection, FontWeight, GridTrack,
-    JustifyContent, MarginValue, SizeValue, TextAlign,
+    AlignItems, BoxSizing, ComputedStyle, Direction, Display, Edges, FlexDirection, FontWeight,
+    GridTrack, JustifyContent, MarginValue, SizeValue, TextAlign,
 };
 use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::fx::Fx;
@@ -612,6 +612,15 @@ fn layout_inline_runs(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn effective_text_align(st: &ComputedStyle) -> TextAlign {
+    if st.direction == Direction::Rtl && st.text_align == TextAlign::Left {
+        TextAlign::Right
+    } else {
+        st.text_align
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn layout_block_children(
     doc: &Document,
     styles: &[ComputedStyle],
@@ -637,8 +646,14 @@ fn layout_block_children(
     if all_inline {
         let mut items = Vec::new();
         collect_inline_items(doc, styles, &visible, &mut items);
-        let (lines, h) =
-            layout_inline_runs(&items, cx, cy, cw, styles[node_id.0].text_align, measurer);
+        let (lines, h) = layout_inline_runs(
+            &items,
+            cx,
+            cy,
+            cw,
+            effective_text_align(&styles[node_id.0]),
+            measurer,
+        );
         return (lines, Vec::new(), h);
     }
 
@@ -660,7 +675,7 @@ fn layout_block_children(
                 cx,
                 cur_y,
                 cw,
-                styles[node_id.0].text_align,
+                effective_text_align(&styles[node_id.0]),
                 measurer,
             );
             if !lines.is_empty() {

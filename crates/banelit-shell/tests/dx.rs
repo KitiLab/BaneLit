@@ -61,3 +61,21 @@ fn todo_type_and_add_by_role_and_label() {
     assert!(!raw.contains(&format!("char {}", 'S' as u32)));
     let _ = fs::remove_file(&trace);
 }
+
+#[test]
+fn ime_preedit_and_commit_updates_focused_input() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/todo/index.html");
+    assert!(app.click_by_role_and_label("textbox", "New task"));
+    app.handle_event(UiEvent::ImePreedit {
+        text: "nihon".into(),
+    });
+    assert_eq!(app.ime_preedit, "nihon");
+    app.handle_event(UiEvent::ImeCommit {
+        text: "日本".into(),
+    });
+    assert!(app.ime_preedit.is_empty());
+    let inp = app.find_by_role_and_label("textbox", "New task").unwrap();
+    assert_eq!(app.state.doc.get_attribute(inp, "value"), Some("日本"));
+}

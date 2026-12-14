@@ -6,6 +6,7 @@ pub struct A11yNode {
     pub node: NodeId,
     pub role: String,
     pub label: String,
+    pub value: Option<String>,
     pub disabled: bool,
     pub children: Vec<A11yNode>,
 }
@@ -36,6 +37,11 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
                 .or_else(|| el.attrs.get("placeholder").cloned())
                 .unwrap_or_else(|| collect_direct_text(doc, id));
             let disabled = el.attrs.contains_key("disabled");
+            let value = if matches!(el.tag.as_str(), "input" | "textarea") {
+                Some(el.attrs.get("value").cloned().unwrap_or_default())
+            } else {
+                None
+            };
             let children = node
                 .children
                 .iter()
@@ -45,6 +51,7 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
                 node: id,
                 role,
                 label,
+                value,
                 disabled,
                 children,
             })
@@ -65,6 +72,13 @@ fn default_role(tag: &str) -> &'static str {
         "td" => "cell",
         "a" => "link",
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
+        "img" | "svg" => "img",
+        "ul" | "ol" => "list",
+        "li" => "listitem",
+        "nav" => "navigation",
+        "main" => "main",
+        "section" => "region",
+        "p" => "paragraph",
         _ => "generic",
     }
 }

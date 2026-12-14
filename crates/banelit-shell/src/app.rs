@@ -752,8 +752,28 @@ impl BaneLitApp {
             }
             UiEvent::ImeCommit { text } => {
                 self.ime_preedit.clear();
-                for ch in text.chars() {
-                    self.handle_event(UiEvent::KeyChar { ch });
+                if let Some(fid) = self.interaction.focused
+                    && matches!(
+                        &self.state.doc.node(fid).kind,
+                        NodeKind::Element(el) if el.tag == "input" || el.tag == "textarea"
+                    )
+                {
+                    let attr_val = self
+                        .state
+                        .doc
+                        .get_attribute(fid, "value")
+                        .unwrap_or("")
+                        .to_string();
+                    let ed = self
+                        .editors
+                        .entry(fid)
+                        .or_insert_with(|| TextEditor::new(&attr_val));
+                    ed.insert_str(&text);
+                    let new_val = ed.text.clone();
+                    self.state.doc.set_attribute(fid, "value", &new_val);
+                    let _ = self.js.dispatch_event(fid, "input", &mut self.state);
+                    self.relayout_if_needed();
+                    self.dirty_paint = true;
                 }
             }
             UiEvent::KeySpecial { key, shift } => {

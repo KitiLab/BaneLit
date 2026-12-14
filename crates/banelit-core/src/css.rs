@@ -94,6 +94,13 @@ pub enum TextAlign {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Direction {
+    #[default]
+    Ltr,
+    Rtl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SizeValue {
     #[default]
     Auto,
@@ -161,6 +168,7 @@ pub struct ComputedStyle {
     pub font_weight: FontWeight,
     pub line_height: Option<Fx>,
     pub text_align: TextAlign,
+    pub direction: Direction,
 }
 
 impl Default for ComputedStyle {
@@ -197,6 +205,7 @@ impl Default for ComputedStyle {
             font_weight: FontWeight::Normal,
             line_height: None,
             text_align: TextAlign::Left,
+            direction: Direction::Ltr,
         }
     }
 }
@@ -295,6 +304,7 @@ pub enum Decl {
     FontWeight(FontWeight),
     LineHeight(Option<Fx>),
     TextAlign(TextAlign),
+    Direction(Direction),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -955,6 +965,14 @@ fn parse_declaration(
             };
             out.push(Decl::TextAlign(a));
         }
+        "direction" => {
+            let dir = match val {
+                "ltr" => Direction::Ltr,
+                "rtl" => Direction::Rtl,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Direction(dir));
+        }
         _ => {
             return Err(Diagnostic::new(
                 file,
@@ -1144,6 +1162,7 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::FontWeight(v) => style.font_weight = *v,
         Decl::LineHeight(v) => style.line_height = *v,
         Decl::TextAlign(v) => style.text_align = *v,
+        Decl::Direction(v) => style.direction = *v,
     }
 }
 
@@ -1269,12 +1288,21 @@ fn compute_node_style(
                 font_weight: parent_style.font_weight,
                 line_height: parent_style.line_height,
                 text_align: parent_style.text_align,
+                direction: parent_style.direction,
                 visibility: parent_style.visibility,
                 display: Display::Inline,
                 ..ComputedStyle::default()
             },
             NodeKind::Element(el) => {
                 let mut s = default_ua_style(&el.tag, parent_style);
+                s.direction = parent_style.direction;
+                if let Some(d) = el.attrs.get("dir") {
+                    match d.as_str() {
+                        "rtl" => s.direction = Direction::Rtl,
+                        "ltr" => s.direction = Direction::Ltr,
+                        _ => {}
+                    }
+                }
                 if el.tag == "dialog" && !el.attrs.contains_key("open") {
                     s.display = Display::None;
                 }
