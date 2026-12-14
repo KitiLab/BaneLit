@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+  <img alt="BaneLit" src="assets/banner.png" width="480">
+</picture>
+
 # BaneLit
 
 **臃肿应用的克星。**

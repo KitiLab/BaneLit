@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,13 @@ func TestPackageBundlesPerOS(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, tc.expect)); err != nil {
 			t.Fatalf("missing %s: %v", tc.expect, err)
 		}
+	}
+	icns, err := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Resources/icon.icns"))
+	if err != nil || string(icns[:4]) != "icns" {
+		t.Fatalf("expected valid icon.icns in Demo.app, err=%v", err)
+	}
+	plist, _ := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Info.plist"))
+	if !strings.Contains(string(plist), "<key>CFBundleIconFile</key><string>icon</string>") {
+		t.Fatalf("expected CFBundleIconFile in Info.plist")
 	}
 }

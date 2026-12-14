@@ -22,6 +22,9 @@ const pkgFooterMagic = "BLPKG01!"
 //go:embed all:templates/preact
 var preactTemplateFS embed.FS
 
+//go:embed icon.png
+var appIconPNG []byte
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -327,10 +330,17 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
 	case "darwin":
 		appDir := filepath.Join(outDir, name+".app")
 		macosDir := filepath.Join(appDir, "Contents", "MacOS")
+		resDir := filepath.Join(appDir, "Contents", "Resources")
 		if err := os.MkdirAll(macosDir, 0o755); err != nil {
 			return "", err
 		}
+		if err := os.MkdirAll(resDir, 0o755); err != nil {
+			return "", err
+		}
 		if err := os.WriteFile(filepath.Join(macosDir, name), binBytes, 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(resDir, "icon.icns"), buildICNS(appIconPNG), 0o644); err != nil {
 			return "", err
 		}
 		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -339,6 +349,7 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
   <key>CFBundleExecutable</key><string>%s</string>
   <key>CFBundleIdentifier</key><string>dev.banelit.%s</string>
   <key>CFBundleName</key><string>%s</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -364,7 +375,13 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
 		if _, err := tw.Write(binBytes); err != nil {
 			return "", err
 		}
-		desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\n", name, name)
+		if err := tw.WriteHeader(&tar.Header{Name: name + "/icon.png", Mode: 0o644, Size: int64(len(appIconPNG))}); err != nil {
+			return "", err
+		}
+		if _, err := tw.Write(appIconPNG); err != nil {
+			return "", err
+		}
+		desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=icon.png\n", name, name)
 		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + name + ".desktop", Mode: 0o644, Size: int64(len(desktop))}); err != nil {
 			return "", err
 		}
@@ -383,11 +400,47 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
 		if err != nil {
 			return "", err
 		}
-		_, err = w.Write(binBytes)
+		if _, err := w.Write(binBytes); err != nil {
+			return "", err
+		}
+		iw, err := zw.Create("icon.ico")
+		if err != nil {
+			return "", err
+		}
+		_, err = iw.Write(buildICO(appIconPNG))
 		return zipPath, err
 	default:
 		return "", fmt.Errorf("unsupported os: %s", targetOS)
 	}
+}
+
+func buildICNS(png []byte) []byte {
+	chunkLen := uint32(8 + len(png))
+	totalLen := uint32(8) + chunkLen
+	buf := make([]byte, totalLen)
+	copy(buf[0:4], "icns")
+	binary.BigEndian.PutUint32(buf[4:8], totalLen)
+	copy(buf[8:12], "ic09")
+	binary.BigEndian.PutUint32(buf[12:16], chunkLen)
+	copy(buf[16:], png)
+	return buf
+}
+
+func buildICO(png []byte) []byte {
+	buf := make([]byte, 22+len(png))
+	binary.LittleEndian.PutUint16(buf[0:2], 0)
+	binary.LittleEndian.PutUint16(buf[2:4], 1)
+	binary.LittleEndian.PutUint16(buf[4:6], 1)
+	buf[6] = 0
+	buf[7] = 0
+	buf[8] = 0
+	buf[9] = 0
+	binary.LittleEndian.PutUint16(buf[10:12], 1)
+	binary.LittleEndian.PutUint16(buf[12:14], 32)
+	binary.LittleEndian.PutUint32(buf[14:18], uint32(len(png)))
+	binary.LittleEndian.PutUint32(buf[18:22], 22)
+	copy(buf[22:], png)
+	return buf
 }
 
 func cmdSize(args []string) error {

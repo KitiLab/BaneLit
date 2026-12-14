@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Clean rounded-square app icon backdrop -->
+  <rect x="16" y="16" width="480" height="480" rx="100" fill="#fafaf9" stroke="#d4d4d8" stroke-width="14"/>
+
+  <!-- Simplified candle scaled for crisp 16px legibility; same flame shape & #ff5e11 + hollow cutout + thickened handle -->
+  <g transform="translate(40, 34) scale(1.78)">
+    <!-- Same hollow flame in #ff5e11 -->
+    <path fill="#ff5e11" fill-rule="evenodd" d="M 106 8 C 122 26 138 46 138 69 C 138 89 124 103 106 103 C 88 103 74 89 74 69 C 74 47 92 31 100 18 C 103 13 105 10 106 8 Z M 106 48 C 97 60 92 70 94 81 C 96 88 101 92 106 92 C 113 92 118 86 118 76 C 118 66 112 56 106 48 Z"/>
+    <!-- Thickened wick for 16px -->
+    <rect x="98" y="92" width="16" height="28" rx="4" fill="#2b2829"/>
+    <!-- Simplified bold candle body -->
+    <path fill="#2b2829" d="M 70 120 C 86 112 100 119 114 116 C 126 114 136 116 142 122 L 142 212 L 70 212 L 70 166 C 63 166 60 160 60 152 C 60 144 64 139 70 134 Z"/>
+    <!-- Thickened saucer base -->
+    <path fill="#2b2829" d="M 18 224 L 182 224 C 187 224 191 228 190 233 C 187 246 174 256 156 256 L 54 256 C 36 256 23 246 18 233 C 17 228 18 224 18 224 Z"/>
+    <!-- Thickened handle ring for 16px readability -->
+    <circle cx="192" cy="212" r="29" fill="none" stroke="#2b2829" stroke-width="20"/>
+  </g>
+</svg>
