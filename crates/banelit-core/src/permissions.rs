@@ -8,6 +8,7 @@ pub enum Permission {
     Menu,
     Tray,
     Windows,
+    Notifications,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct PermissionPolicy {
     pub menu: bool,
     pub tray: bool,
     pub windows: bool,
+    pub notifications: bool,
     pub allowed_hosts: Vec<String>,
 }
 
@@ -38,6 +40,7 @@ impl PermissionPolicy {
             menu: false,
             tray: false,
             windows: false,
+            notifications: false,
             allowed_hosts: Vec::new(),
         }
     }
@@ -82,6 +85,7 @@ impl PermissionPolicy {
             Permission::Menu => self.menu,
             Permission::Tray => self.tray,
             Permission::Windows => self.windows,
+            Permission::Notifications => self.notifications,
         };
         if ok {
             PermissionDecision::Allow

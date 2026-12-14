@@ -19,6 +19,7 @@ pub enum HostEvent {
     SetMenu(std::result::Result<(), String>),
     SetTray(std::result::Result<(), String>),
     OpenWindow(std::result::Result<u64, String>),
+    Notify(std::result::Result<(), String>),
 }
 
 /// Single host interface for all external inputs (time, randomness, files, net, dialogs, clipboard, menus/tray, windows, logging).
@@ -49,6 +50,7 @@ pub trait Host {
     fn set_menu(&mut self, items: &[String]) -> std::result::Result<(), String>;
     fn set_tray(&mut self, title: &str) -> std::result::Result<(), String>;
     fn open_window(&mut self, title: &str, html: &str) -> std::result::Result<u64, String>;
+    fn notify(&mut self, title: &str, body: &str) -> std::result::Result<(), String>;
     fn log(&mut self, msg: &str);
 }
 
@@ -207,8 +209,17 @@ impl Host for NativeHost {
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = title;
-            Err("unsupported".into())
+            let ps = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:BL_TITLE; if ($d.ShowDialog() -eq 'OK') { $d.FileName }";
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
+                .env("BL_TITLE", title)
+                .output()
+                .map_err(|e| format!("powershell error: {e}"))?;
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if s.is_empty() { None } else { Some(s) });
+            }
+            Ok(None)
         }
     }
 
@@ -254,8 +265,18 @@ impl Host for NativeHost {
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = (title, default_name);
-            Err("unsupported".into())
+            let ps = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = $env:BL_TITLE; $d.FileName = $env:BL_DEFAULT; if ($d.ShowDialog() -eq 'OK') { $d.FileName }";
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
+                .env("BL_TITLE", title)
+                .env("BL_DEFAULT", default_name)
+                .output()
+                .map_err(|e| format!("powershell error: {e}"))?;
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if s.is_empty() { None } else { Some(s) });
+            }
+            Ok(None)
         }
     }
 
@@ -318,6 +339,58 @@ impl Host for NativeHost {
 
     fn open_window(&mut self, _title: &str, _html: &str) -> std::result::Result<u64, String> {
         Err("unsupported".into())
+    }
+
+    fn notify(&mut self, title: &str, body: &str) -> std::result::Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv)",
+                    "-e",
+                    "end run",
+                    "--",
+                    title,
+                    body,
+                ])
+                .output()
+                .map_err(|e| format!("osascript error: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let out = std::process::Command::new("notify-send")
+                .args([title, body])
+                .output()
+                .map_err(|e| format!("notify-send error: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let ps = "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(3000, $env:BL_TITLE, $env:BL_BODY, 'Info'); Start-Sleep -Milliseconds 200; $n.Dispose()";
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps])
+                .env("BL_TITLE", title)
+                .env("BL_BODY", body)
+                .output()
+                .map_err(|e| format!("powershell error: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            }
+        }
     }
 
     fn log(&mut self, msg: &str) {
@@ -417,6 +490,12 @@ impl<H: Host> Host for RecordingHost<H> {
     fn open_window(&mut self, title: &str, html: &str) -> std::result::Result<u64, String> {
         let res = self.inner.open_window(title, html);
         self.events.push(HostEvent::OpenWindow(res.clone()));
+        res
+    }
+
+    fn notify(&mut self, title: &str, body: &str) -> std::result::Result<(), String> {
+        let res = self.inner.notify(title, body);
+        self.events.push(HostEvent::Notify(res.clone()));
         res
     }
 
@@ -524,6 +603,13 @@ impl Host for ReplayHost {
     fn open_window(&mut self, _title: &str, _html: &str) -> std::result::Result<u64, String> {
         match self.events.pop_front() {
             Some(HostEvent::OpenWindow(res)) => res,
+            _ => Err("replay eof".to_string()),
+        }
+    }
+
+    fn notify(&mut self, _title: &str, _body: &str) -> std::result::Result<(), String> {
+        match self.events.pop_front() {
+            Some(HostEvent::Notify(res)) => res,
             _ => Err("replay eof".to_string()),
         }
     }
