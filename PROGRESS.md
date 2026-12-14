@@ -1,10 +1,14 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batches 1–5 Complete (UI basics, async/fetch, ES modules, Preact/React compat, zero-Node JSX)
+Batch 7 Complete (UI & CSS Tier 1/2 blockers from docs/porting.md)
 
 ## Done
-- **Batches 1–5**:
+- **Batch 7 (UI & CSS)**:
+  - HTML metadata & stylesheets: `<html lang>`, `<meta>`, `<noscript>`, `<form>`, `<i>`, `<small>`, `<hr>`, and local `<link rel="stylesheet" href="...">` confined to app dir.
+  - CSS: `font-family`, `cursor`, `flex` shorthand, `em`/`rem` length units, `@media` queries (with viewport resize restyle).
+  - DOM/Events: JS `el.style.*` inline style Proxy + `<button type="submit">` form submit synthesis.
+- **Batches 1–6**:
   - DOM mutation (`innerHTML`), timers/microtasks/`rAF`, async non-blocking `fetch()`, `<select>` popup, CSS variables/shorthand/box-shadow/positioning, detached-node & JS wrapper cache pruning over 10,000 redraws.
   - Relative ES module imports, `<script type="importmap">`, `banelit new --template preact`, module-graph-only bundling in `build`/`package` (unreferenced files excluded), zero-Node `.jsx` transpilation (`crates/banelit-script/src/jsx.rs`), and `preact/compat` (`apps/react-app`).
 - **v0.1.0 (M0–M5 + Refinement)**: Core HTML/CSS/JS runtime, virtualized notes app, DPI scaling, AccessKit + IME, 1x/2x golden PNGs across Linux/macOS/Windows CI.

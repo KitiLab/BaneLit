@@ -5,13 +5,13 @@
 Unsupported elements, attributes, selectors, properties, or values are rejected at parse time with a diagnostic (`file`, `line`, `col`, `reason`, `suggested_fix`). Never panic on bad input.
 
 ## HTML Subset
-- Document: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<body>`.
-- Block/Container: `<div>`, `<section>`, `<header>`, `<footer >`, `<main>`, `<nav>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`.
-- Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`.
+- Document: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<meta>`, `<link>` (local `rel="stylesheet"` loaded; icon/manifest metadata ignored), `<noscript>`, `<style>`, `<body>`.
+- Block/Container: `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<form>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`, `<hr>`.
+- Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<i>`, `<small>`, `<code>`, `<br>`.
 - Media & Vector (v0.2): `<img>` (`src`, `alt`, `width`, `height` — PNG/JPEG), `<svg>` (`viewBox`, `width`, `height`), `<rect>` (`x`, `y`, `width`, `height`, `rx`, `fill`, `stroke`, `stroke-width`), `<circle>` (`cx`, `cy`, `r`, `fill`, `stroke`, `stroke-width`), `<line>` (`x1`, `y1`, `x2`, `y2`, `stroke`, `stroke-width`), `<path>` (`d` with `M/L/H/V/Q/C/Z`, `fill`, `stroke`, `stroke-width`).
 - Interactive/Controls: `<button>`, `<input>` (`type="text"` | `type="checkbox"` | `type="radio"`), `<textarea>`, `<select>`, `<option>`, `<dialog>`, `<label>`.
 - Data/M5: `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
-- Attributes: `id`, `class`, `style` (disallowed; use `<style>`), `type`, `name`, `value`, `placeholder`, `disabled`, `checked`, `selected`, `for`, `open`, `dir`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
+- Attributes: `id`, `class`, `style` (disallowed in static HTML; mutable via JS `el.style.*`), `lang`, `charset`, `content`, `http-equiv`, `rel`, `sizes`, `media`, `crossorigin`, `integrity`, `type`, `name`, `value`, `placeholder`, `disabled`, `checked`, `selected`, `for`, `open`, `dir`, `role`, `aria-label`, `title`, `tabindex`, `autocomplete`, `autofocus`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
 - Entities: `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`.
 
 ## CSS Subset
@@ -29,17 +29,18 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Inherited properties: `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `direction`, `visibility`.
 
 ### Units & Values
-- Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `%` (where specified), `0`.
+- Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `em`, `rem`, `%` (where specified), `0`.
 - Colors: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)`, `rgba(r,g,b,a)`, named (`black`, `white`, `red`, `green`, `blue`, `gray`, `transparent`).
 - Keywords: `auto`, `none`, `inherit`.
 
 ### Properties
 - Box model: `display` (`block`, `inline`, `inline-block`, `flex`, `grid`, `none`, `table`, `table-row`, `table-cell`), `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin` (`-top/right/bottom/left`), `padding` (`-top/right/bottom/left`), `border` / `border-top` / `border-right` / `border-bottom` / `border-left` (`-width`, `-top/right/bottom/left-width`, `-color`, `-style`: `solid` | `none`), `box-sizing` (`border-box` | `content-box`).
-- Flex: `flex-direction` (`row` | `column`), `flex-wrap` (`nowrap` | `wrap`), `justify-content` (`flex-start` | `center` | `flex-end` | `space-between`), `align-items` (`stretch` | `flex-start` | `center` | `flex-end`), `flex-grow`, `flex-shrink`, `flex-basis`, `gap`.
+- Flex: `flex` (`none` | `auto` | `<grow> [<shrink> [<basis>]]`), `flex-direction` (`row` | `column`), `flex-wrap` (`nowrap` | `wrap`), `justify-content` (`flex-start` | `center` | `flex-end` | `space-between`), `align-items` (`stretch` | `flex-start` | `center` | `flex-end`), `flex-grow`, `flex-shrink`, `flex-basis`, `gap`.
 - Grid (v0.4): `display: grid`, `grid-template-columns` (`<px>`, `<n>fr`, `repeat(N, <track>)`), `gap`.
 - Positioning & Overflow: `position` (`static` | `relative` | `absolute` | `fixed`), `top`, `right`, `bottom`, `left`, `z-index`, `overflow` (`visible` | `hidden` | `scroll`), `visibility` (`visible` | `hidden`).
-- Visual: `background` / `background-color`, `color`, `opacity` (0..1 -> 0..255), `border-radius` (single px), `box-shadow` (`none` | `<x> <y> [<blur> [<spread>]] <color>`), CSS custom properties (`--name`, `var(--name[, fallback])`).
-- Typography & Bidi: `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`), `text-decoration` (`none` | `underline` | `line-through`), `direction` (`ltr` | `rtl`).
+- Visual: `background` / `background-color`, `color`, `opacity` (0..1 -> 0..255), `border-radius` (single px), `box-shadow` (`none` | `<x> <y> [<blur> [<spread>]] <color>`), `cursor` (`auto` | `default` | `pointer` | `text` | `not-allowed` | `grab` | `move`), CSS custom properties (`--name`, `var(--name[, fallback])`).
+- Typography & Bidi: `font-family` (stored; bundled/system font fallback), `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`), `text-decoration` (`none` | `underline` | `line-through`), `direction` (`ltr` | `rtl`).
+- At-rules: `@media` (`screen`, `all`, `print`, `(min-width: <len>)`, `(max-width: <len>)`).
 
 ## JavaScript Host API (M3)
 - `document.getElementById(id)`, `document.querySelector(sel)`, `document.createElement(tag)`

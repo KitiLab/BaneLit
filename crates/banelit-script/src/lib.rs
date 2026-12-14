@@ -479,6 +479,23 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_get_style",
+                Function::new(ctx.clone(), |id: i32, prop: String| -> String {
+                    if id < 0 {
+                        return String::new();
+                    }
+                    with_state(|st| st.doc.get_inline_style(NodeId(id as usize), &prop))
+                })?,
+            )?;
+            g.set(
+                "__bl_set_style",
+                Function::new(ctx.clone(), |id: i32, prop: String, val: String| {
+                    if id >= 0 {
+                        with_state(|st| st.doc.set_inline_style(NodeId(id as usize), &prop, &val));
+                    }
+                })?,
+            )?;
+            g.set(
                 "__bl_class_op",
                 Function::new(ctx.clone(), |id: i32, op: String, cls: String| -> bool {
                     if id < 0 {
@@ -1088,6 +1105,7 @@ function __bl_wrap(id) {
     onclick: null,
     oninput: null,
     onchange: null,
+    onsubmit: null,
     onscroll: null,
     get nodeType() { return __bl_node_type(this._id); },
     get data() { return __bl_get_text(this._id); },
@@ -1128,6 +1146,21 @@ function __bl_wrap(id) {
     },
     get scrollTop() { return __bl_get_scroll_top(this._id); },
     set scrollTop(v) { __bl_set_scroll_top(this._id, Number(v) | 0); },
+    style: new Proxy({}, {
+      get(_, prop) {
+        const k = String(prop);
+        if (k === "setProperty") return (p, v) => __bl_set_style(id, String(p), v == null ? "" : String(v));
+        if (k === "getPropertyValue") return (p) => __bl_get_style(id, String(p));
+        if (k === "removeProperty") return (p) => { const prev = __bl_get_style(id, String(p)); __bl_set_style(id, String(p), ""); return prev; };
+        const kebab = k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        return __bl_get_style(id, kebab);
+      },
+      set(_, prop, val) {
+        const kebab = String(prop).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        __bl_set_style(id, kebab, val == null ? "" : String(val));
+        return true;
+      }
+    }),
     getAttribute(k) { return __bl_get_attr(this._id, String(k)); },
     setAttribute(k, v) { __bl_set_attr(this._id, String(k), String(v)); },
     removeAttribute(k) { __bl_remove_attr(this._id, String(k)); },
