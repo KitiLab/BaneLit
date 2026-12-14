@@ -3,18 +3,27 @@ use banelit_diag::{Diagnostic, Result};
 use crate::dom::{Document, NodeId, StyleBlock};
 
 const ALLOWED_TAGS: &[&str] = &[
-    "html", "head", "title", "style", "script", "body", "div", "section", "header", "footer",
-    "main", "nav", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "span", "a",
-    "strong", "em", "code", "br", "label", "button", "input", "textarea", "select", "option",
-    "dialog", "table", "thead", "tbody", "tr", "th", "td", "menu", "menuitem", "img", "svg",
-    "rect", "circle", "line", "path",
+    "html", "head", "title", "meta", "link", "noscript", "style", "script", "body", "div",
+    "section", "header", "footer", "main", "nav", "form", "p", "h1", "h2", "h3", "h4", "h5", "h6",
+    "ul", "ol", "li", "span", "a", "strong", "em", "i", "small", "code", "br", "hr", "label",
+    "button", "input", "textarea", "select", "option", "dialog", "table", "thead", "tbody", "tr",
+    "th", "td", "menu", "menuitem", "img", "svg", "rect", "circle", "line", "path",
 ];
 
-const VOID_TAGS: &[&str] = &["br", "input", "img"];
+const VOID_TAGS: &[&str] = &["br", "hr", "input", "img", "meta", "link"];
 
 const ALLOWED_ATTRS: &[&str] = &[
     "id",
     "class",
+    "lang",
+    "charset",
+    "content",
+    "http-equiv",
+    "rel",
+    "sizes",
+    "media",
+    "crossorigin",
+    "integrity",
     "type",
     "name",
     "value",
@@ -27,6 +36,10 @@ const ALLOWED_ATTRS: &[&str] = &[
     "dir",
     "role",
     "aria-label",
+    "title",
+    "tabindex",
+    "autocomplete",
+    "autofocus",
     "href",
     "src",
     "alt",
@@ -549,5 +562,15 @@ mod tests {
         let deep = format!("{}{}", "<div>".repeat(140), "</div>".repeat(140));
         let err = parse_html("deep.html", &deep).unwrap_err();
         assert!(err.reason.contains("nesting depth"));
+    }
+
+    #[test]
+    fn parses_metadata_links_and_form() {
+        let doc = parse_html(
+            "meta.html",
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="app.css"></head><body><noscript>no js</noscript><form><input type="text"><button type="submit">Go</button></form></body></html>"#,
+        )
+        .unwrap();
+        assert!(!doc.nodes.is_empty());
     }
 }

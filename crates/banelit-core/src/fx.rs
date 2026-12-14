@@ -78,15 +78,20 @@ impl Fx {
         Self(self.0.min(other.0))
     }
 
-    /// Parse integer or decimal px value into 26.6 fixed-point using integer math only.
-    /// Accepts `"0"`, `"12px"`, `"-4.5px"`.
+    /// Parse integer or decimal length (`px`, `em`, `rem`, or `0`) into 26.6 fixed-point.
     pub fn parse_px(s: &str) -> Option<Self> {
         let s = s.trim();
         if s == "0" {
             return Some(Self::ZERO);
         }
-        let num = s.strip_suffix("px")?;
-        Self::parse_decimal(num)
+        if let Some(num) = s.strip_suffix("px") {
+            return Self::parse_decimal(num);
+        }
+        if let Some(num) = s.strip_suffix("rem").or_else(|| s.strip_suffix("em")) {
+            let dec = Self::parse_decimal(num)?;
+            return Some(Self(dec.0.saturating_mul(16)));
+        }
+        None
     }
 
     /// Parse decimal number (up to 4 fractional digits) into 26.6 fixed-point.

@@ -40,7 +40,7 @@ function App() {
           onInput={(e) => setDraft(e.target.value)}
           placeholder="Add a task..."
         />
-        <button id="add-btn" type="button" onClick={addItem}>Add</button>
+        <button id="add-btn" type="submit">Add</button>
       </form>
       <div id="task-list">
         {items.map((it) => (

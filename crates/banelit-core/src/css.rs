@@ -91,6 +91,45 @@ pub enum Overflow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cursor {
+    #[default]
+    Auto,
+    Default,
+    Pointer,
+    Text,
+    NotAllowed,
+    Grab,
+    Move,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MediaQuery {
+    pub min_width: Option<Fx>,
+    pub max_width: Option<Fx>,
+    pub print_only: bool,
+}
+
+impl MediaQuery {
+    pub fn matches(&self, viewport_width: Fx) -> bool {
+        if self.print_only {
+            return false;
+        }
+        let vw = if viewport_width.0 > 0 {
+            viewport_width
+        } else {
+            Fx::from_int(1280)
+        };
+        if self.min_width.is_some_and(|min_w| vw < min_w) {
+            return false;
+        }
+        if self.max_width.is_some_and(|max_w| vw > max_w) {
+            return false;
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Visibility {
     #[default]
     Visible,
@@ -207,12 +246,14 @@ pub struct ComputedStyle {
     pub color: Color,
     pub opacity: u8,
     pub border_radius: Fx,
+    pub font_family: Option<String>,
     pub font_size: Fx,
     pub font_weight: FontWeight,
     pub line_height: Option<Fx>,
     pub text_align: TextAlign,
     pub direction: Direction,
     pub text_decoration: TextDecoration,
+    pub cursor: Cursor,
 }
 
 impl Default for ComputedStyle {
@@ -254,12 +295,14 @@ impl Default for ComputedStyle {
             color: Color::BLACK,
             opacity: 255,
             border_radius: Fx::ZERO,
+            font_family: None,
             font_size: Fx::from_int(16),
             font_weight: FontWeight::Normal,
             line_height: None,
             text_align: TextAlign::Left,
             direction: Direction::Ltr,
             text_decoration: TextDecoration::None,
+            cursor: Cursor::Auto,
         }
     }
 }
@@ -368,16 +411,19 @@ pub enum Decl {
     Color(Color),
     Opacity(u8),
     BorderRadius(Fx),
+    FontFamily(String),
     FontSize(Fx),
     FontWeight(FontWeight),
     LineHeight(Option<Fx>),
     TextAlign(TextAlign),
     Direction(Direction),
     TextDecoration(TextDecoration),
+    Cursor(Cursor),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
+    pub media: Option<MediaQuery>,
     pub selectors: Vec<ComplexSelector>,
     pub declarations: Vec<Decl>,
 }
@@ -392,19 +438,55 @@ pub struct InteractionState {
     pub hovered: BTreeSet<NodeId>,
     pub focused: Option<NodeId>,
     pub active: BTreeSet<NodeId>,
+    pub viewport_width: Fx,
 }
 
 /// Parse strict BaneLit CSS.
 pub fn parse_css(file: &str, src: &str, start_line: usize) -> Result<Stylesheet> {
     let mut sc = CssScanner::new(file, src, start_line);
     let mut rules = Vec::new();
+    parse_rule_block(&mut sc, file, None, false, &mut rules)?;
+    Ok(Stylesheet { rules })
+}
 
+fn parse_rule_block(
+    sc: &mut CssScanner<'_>,
+    file: &str,
+    media: Option<&MediaQuery>,
+    stop_at_brace: bool,
+    rules: &mut Vec<Rule>,
+) -> Result<()> {
     loop {
         sc.skip_ws_and_comments()?;
         if sc.eof() {
+            if stop_at_brace {
+                return Err(sc.err(sc.line, sc.col, "unclosed `@media` block", "add `}`"));
+            }
+            break;
+        }
+        if stop_at_brace && sc.peek() == Some('}') {
+            sc.bump();
             break;
         }
         let (sl, scol) = (sc.line, sc.col);
+        if sc.peek() == Some('@') {
+            let at_head = sc
+                .read_until('{')
+                .ok_or_else(|| sc.err(sl, scol, "expected `{` after `@` rule", "add `{ ... }`"))?;
+            let at_trim = at_head.trim();
+            if !at_trim.starts_with("@media") {
+                return Err(sc.err(
+                    sl,
+                    scol,
+                    format!("unsupported CSS at-rule `{at_trim}`"),
+                    "only `@media` at-rules are supported",
+                ));
+            }
+            let mq = parse_media_query(at_trim[6..].trim(), file, sl, scol)?;
+            sc.bump(); // '{'
+            parse_rule_block(sc, file, Some(&mq), true, rules)?;
+            continue;
+        }
         let sel_str = sc.read_until('{').ok_or_else(|| {
             sc.err(
                 sl,
@@ -450,12 +532,60 @@ pub fn parse_css(file: &str, src: &str, start_line: usize) -> Result<Stylesheet>
             parse_declaration(prop.trim(), val.trim(), file, pl, pcol, &mut declarations)?;
         }
         rules.push(Rule {
+            media: media.cloned(),
             selectors,
             declarations,
         });
     }
+    Ok(())
+}
 
-    Ok(Stylesheet { rules })
+fn parse_media_query(raw: &str, file: &str, line: usize, col: usize) -> Result<MediaQuery> {
+    let mut mq = MediaQuery::default();
+    let lower = raw.to_ascii_lowercase();
+    if lower.split_whitespace().any(|t| t == "print") && !lower.contains("not print") {
+        mq.print_only = true;
+    }
+    let mut rest = lower.as_str();
+    while let Some(open) = rest.find('(') {
+        let Some(close) = rest[open + 1..].find(')') else {
+            return Err(Diagnostic::new(
+                file,
+                line,
+                col,
+                format!("unclosed `@media` condition `{raw}`"),
+                "close `(` with `)`",
+            ));
+        };
+        let cond = rest[open + 1..open + 1 + close].trim();
+        if let Some((k, v)) = cond.split_once(':') {
+            let k = k.trim();
+            let v = v.trim();
+            if k == "min-width" {
+                mq.min_width = Some(Fx::parse_px(v).ok_or_else(|| {
+                    Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("invalid `@media` min-width `{v}`"),
+                        "use px/em/rem length",
+                    )
+                })?);
+            } else if k == "max-width" {
+                mq.max_width = Some(Fx::parse_px(v).ok_or_else(|| {
+                    Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("invalid `@media` max-width `{v}`"),
+                        "use px/em/rem length",
+                    )
+                })?);
+            }
+        }
+        rest = &rest[open + 2 + close..];
+    }
+    Ok(mq)
 }
 
 struct CssScanner<'a> {
@@ -821,6 +951,7 @@ fn is_supported_css_prop(p: &str) -> bool {
             | "border-left-width"
             | "border-color"
             | "border-style"
+            | "flex"
             | "flex-direction"
             | "flex-wrap"
             | "justify-content"
@@ -844,6 +975,8 @@ fn is_supported_css_prop(p: &str) -> bool {
             | "opacity"
             | "border-radius"
             | "box-shadow"
+            | "cursor"
+            | "font-family"
             | "font-size"
             | "font-weight"
             | "line-height"
@@ -1161,6 +1294,47 @@ fn parse_declaration(
             };
             out.push(Decl::BorderStyle(st));
         }
+        "flex" => {
+            if val == "none" {
+                out.push(Decl::FlexGrow(Fx::ZERO));
+                out.push(Decl::FlexShrink(Fx::ZERO));
+                out.push(Decl::FlexBasis(SizeValue::Auto));
+            } else if val == "auto" {
+                out.push(Decl::FlexGrow(Fx::ONE));
+                out.push(Decl::FlexShrink(Fx::ONE));
+                out.push(Decl::FlexBasis(SizeValue::Auto));
+            } else {
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                match parts.as_slice() {
+                    [g] => {
+                        let grow = Fx::parse_decimal(g).ok_or_else(bad_val)?;
+                        out.push(Decl::FlexGrow(grow));
+                        out.push(Decl::FlexShrink(Fx::ONE));
+                        out.push(Decl::FlexBasis(SizeValue::Px(Fx::ZERO)));
+                    }
+                    [g, second] => {
+                        let grow = Fx::parse_decimal(g).ok_or_else(bad_val)?;
+                        out.push(Decl::FlexGrow(grow));
+                        if let Some(sh) = Fx::parse_decimal(second) {
+                            out.push(Decl::FlexShrink(sh));
+                            out.push(Decl::FlexBasis(SizeValue::Px(Fx::ZERO)));
+                        } else {
+                            out.push(Decl::FlexShrink(Fx::ONE));
+                            out.push(Decl::FlexBasis(parse_size(second).ok_or_else(bad_val)?));
+                        }
+                    }
+                    [g, s, b] => {
+                        let grow = Fx::parse_decimal(g).ok_or_else(bad_val)?;
+                        let shrink = Fx::parse_decimal(s).ok_or_else(bad_val)?;
+                        let basis = parse_size(b).ok_or_else(bad_val)?;
+                        out.push(Decl::FlexGrow(grow));
+                        out.push(Decl::FlexShrink(shrink));
+                        out.push(Decl::FlexBasis(basis));
+                    }
+                    _ => return Err(bad_val()),
+                }
+            }
+        }
         "flex-direction" => {
             let d = match val {
                 "row" => FlexDirection::Row,
@@ -1287,6 +1461,25 @@ fn parse_declaration(
         }
         "border-radius" => out.push(Decl::BorderRadius(Fx::parse_px(val).ok_or_else(bad_val)?)),
         "font-size" => out.push(Decl::FontSize(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "cursor" => {
+            let cur = match val {
+                "auto" => Cursor::Auto,
+                "default" => Cursor::Default,
+                "pointer" => Cursor::Pointer,
+                "text" => Cursor::Text,
+                "not-allowed" => Cursor::NotAllowed,
+                "grab" => Cursor::Grab,
+                "move" => Cursor::Move,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Cursor(cur));
+        }
+        "font-family" => {
+            if val.is_empty() {
+                return Err(bad_val());
+            }
+            out.push(Decl::FontFamily(val.to_string()));
+        }
         "font-weight" => {
             let w = match val {
                 "normal" | "400" => FontWeight::Normal,
@@ -1443,18 +1636,22 @@ fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
     let mut s = ComputedStyle {
         // Inherited properties
         color: parent_style.color,
+        font_family: parent_style.font_family.clone(),
         font_size: parent_style.font_size,
         font_weight: parent_style.font_weight,
         line_height: parent_style.line_height,
         text_align: parent_style.text_align,
         visibility: parent_style.visibility,
         text_decoration: parent_style.text_decoration,
+        cursor: parent_style.cursor,
         vars: parent_style.vars.clone(),
         ..ComputedStyle::default()
     };
     match tag {
-        "head" | "style" | "script" | "title" | "option" => s.display = Display::None,
-        "span" | "a" | "em" | "code" | "br" => s.display = Display::Inline,
+        "head" | "style" | "script" | "title" | "option" | "meta" | "link" | "noscript" => {
+            s.display = Display::None
+        }
+        "span" | "a" | "em" | "i" | "small" | "code" | "br" => s.display = Display::Inline,
         "strong" => {
             s.display = Display::Inline;
             s.font_weight = FontWeight::Bold;
@@ -1540,12 +1737,14 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::Color(v) => style.color = *v,
         Decl::Opacity(v) => style.opacity = *v,
         Decl::BorderRadius(v) => style.border_radius = *v,
+        Decl::FontFamily(v) => style.font_family = Some(v.clone()),
         Decl::FontSize(v) => style.font_size = *v,
         Decl::FontWeight(v) => style.font_weight = *v,
         Decl::LineHeight(v) => style.line_height = *v,
         Decl::TextAlign(v) => style.text_align = *v,
         Decl::Direction(v) => style.direction = *v,
         Decl::TextDecoration(v) => style.text_decoration = *v,
+        Decl::Cursor(v) => style.cursor = *v,
     }
 }
 
@@ -1559,6 +1758,13 @@ pub fn matched_rules(
     let mut out = Vec::new();
     for sheet in sheets {
         for rule in &sheet.rules {
+            if rule
+                .media
+                .as_ref()
+                .is_some_and(|mq| !mq.matches(state.viewport_width))
+            {
+                continue;
+            }
             for sel in &rule.selectors {
                 if matches_complex(doc, node_id, sel, state) {
                     out.push((sel.to_selector_string(), sel.specificity()));
@@ -1693,6 +1899,13 @@ fn compute_node_style(
                 let mut order = 0usize;
                 for sheet in sheets {
                     for rule in &sheet.rules {
+                        if rule
+                            .media
+                            .as_ref()
+                            .is_some_and(|mq| !mq.matches(state.viewport_width))
+                        {
+                            continue;
+                        }
                         let mut best_spec: Option<Specificity> = None;
                         for sel in &rule.selectors {
                             if matches_complex(doc, node_id, sel, state) {
@@ -1712,6 +1925,15 @@ fn compute_node_style(
                 matched.sort_by_key(|(sp, ord, _)| (*sp, *ord));
                 for (_, _, decls) in matched {
                     for d in decls {
+                        apply_decl(&mut s, d);
+                    }
+                }
+                if !el.inline_styles.is_empty() {
+                    let mut inline_decls = Vec::new();
+                    for (prop, val) in &el.inline_styles {
+                        let _ = parse_declaration(prop, val, "el.style", 1, 1, &mut inline_decls);
+                    }
+                    for d in &inline_decls {
                         apply_decl(&mut s, d);
                     }
                 }
@@ -1767,5 +1989,37 @@ mod tests {
         assert_eq!(rules[0].0, "div.card");
         assert_eq!(rules[1].0, "#main");
         assert!(rules[1].1 > rules[0].1);
+    }
+
+    #[test]
+    fn supports_font_family_cursor_flex_em_rem_media_and_inline_styles() {
+        let mut doc = parse_html(
+            "t.html",
+            r#"<html><head><style>
+                body { font-family: "Helvetica Neue", sans-serif; cursor: pointer; }
+                .item { flex: 1; padding: 1.5rem; margin-left: 2em; }
+                @media (max-width: 500px) { .item { padding: 4px; } }
+            </style></head><body><div id="it" class="item">x</div></body></html>"#,
+        )
+        .unwrap();
+        let sheet = parse_css("t.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+        let it = doc.get_element_by_id("it").unwrap();
+
+        let wide = cascade(&doc, &[sheet.clone()], &InteractionState::default());
+        assert_eq!(wide[it.0].cursor, Cursor::Pointer);
+        assert_eq!(wide[it.0].flex_grow, Fx::ONE);
+        assert_eq!(wide[it.0].padding.top, Fx::from_int(24));
+        assert_eq!(wide[it.0].margin.left, MarginValue::Px(Fx::from_int(32)));
+
+        let narrow_state = InteractionState {
+            viewport_width: Fx::from_int(400),
+            ..InteractionState::default()
+        };
+        let narrow = cascade(&doc, &[sheet.clone()], &narrow_state);
+        assert_eq!(narrow[it.0].padding.top, Fx::from_int(4));
+
+        doc.set_inline_style(it, "display", "none");
+        let styled = cascade(&doc, &[sheet], &InteractionState::default());
+        assert_eq!(styled[it.0].display, Display::None);
     }
 }

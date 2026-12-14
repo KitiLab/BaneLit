@@ -23,6 +23,7 @@ pub struct ElementData {
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub attrs: BTreeMap<String, String>,
+    pub inline_styles: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +132,29 @@ impl Document {
             id: None,
             classes: Vec::new(),
             attrs: BTreeMap::new(),
+            inline_styles: BTreeMap::new(),
         }))
+    }
+
+    pub fn set_inline_style(&mut self, id: NodeId, prop: &str, val: &str) {
+        if let NodeKind::Element(el) = &mut self.nodes[id.0].kind {
+            let key = prop.trim().to_ascii_lowercase();
+            let v = val.trim();
+            if v.is_empty() {
+                el.inline_styles.remove(&key);
+            } else {
+                el.inline_styles.insert(key, v.to_string());
+            }
+            self.mark_dirty(id, DirtyFlags::ALL);
+        }
+    }
+
+    pub fn get_inline_style(&self, id: NodeId, prop: &str) -> String {
+        if let NodeKind::Element(el) = &self.nodes[id.0].kind {
+            let key = prop.trim().to_ascii_lowercase();
+            return el.inline_styles.get(&key).cloned().unwrap_or_default();
+        }
+        String::new()
     }
 
     pub fn create_text(&mut self, text: impl Into<String>) -> NodeId {

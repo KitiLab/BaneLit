@@ -115,6 +115,67 @@ impl BaneLitApp {
         for sb in &doc.styles {
             sheets.push(parse_css(file, &sb.css, sb.start_line)?);
         }
+        // Load local <link rel="stylesheet" href="..."> stylesheets confined to base_dir.
+        if let Some(canon_base) = std::path::Path::new(file)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .and_then(|p| std::fs::canonicalize(p).ok())
+        {
+            for node in &doc.nodes {
+                let NodeKind::Element(el) = &node.kind else {
+                    continue;
+                };
+                if el.tag != "link"
+                    || !el
+                        .attrs
+                        .get("rel")
+                        .is_some_and(|r| r.eq_ignore_ascii_case("stylesheet"))
+                {
+                    continue;
+                }
+                let Some(href) = el.attrs.get("href") else {
+                    continue;
+                };
+                if href.starts_with("http://") || href.starts_with("https://") {
+                    return Err(banelit_diag::Diagnostic::new(
+                        file,
+                        1,
+                        1,
+                        format!("unsupported remote stylesheet `{href}`"),
+                        "use a local <link rel=\"stylesheet\" href=\"...\"> path",
+                    ));
+                }
+                let rel = href.trim_start_matches("./");
+                let Ok(canon_css) = std::fs::canonicalize(canon_base.join(rel)) else {
+                    return Err(banelit_diag::Diagnostic::new(
+                        file,
+                        1,
+                        1,
+                        format!("missing stylesheet `{href}`"),
+                        "check the relative href path",
+                    ));
+                };
+                if !canon_css.starts_with(&canon_base) {
+                    return Err(banelit_diag::Diagnostic::new(
+                        file,
+                        1,
+                        1,
+                        format!("stylesheet `{href}` escapes app directory"),
+                        "keep stylesheets inside the app directory",
+                    ));
+                }
+                let css_src = std::fs::read_to_string(&canon_css).map_err(|e| {
+                    banelit_diag::Diagnostic::new(
+                        href,
+                        1,
+                        1,
+                        format!("failed to read stylesheet: {e}"),
+                        "check file permissions",
+                    )
+                })?;
+                sheets.push(parse_css(href, &css_src, 1)?);
+            }
+        }
         let parse_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         let scripts = doc.scripts.clone();
@@ -160,7 +221,11 @@ impl BaneLitApp {
         let js_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
         let t2 = std::time::Instant::now();
-        let styles = banelit_core::css::cascade(&state.doc, &sheets, &InteractionState::default());
+        let interaction = InteractionState {
+            viewport_width: banelit_core::fx::Fx::from_int(width as i32),
+            ..InteractionState::default()
+        };
+        let styles = banelit_core::css::cascade(&state.doc, &sheets, &interaction);
         state.doc.clear_all_dirty();
         let cascade_ms = t2.elapsed().as_secs_f64() * 1000.0;
 
@@ -169,7 +234,7 @@ impl BaneLitApp {
             js: Box::new(js),
             sheets,
             styles,
-            interaction: InteractionState::default(),
+            interaction,
             layout: None,
             font: EmbeddedFont::new(),
             fb: Framebuffer::new_white(width, height),
@@ -675,6 +740,12 @@ impl BaneLitApp {
             UiEvent::Resize { w, h } => {
                 if w > 0 && h > 0 {
                     self.fb = Framebuffer::new(w, h);
+                    self.interaction.viewport_width = Fx::from_int(w as i32);
+                    self.styles = banelit_core::css::cascade(
+                        &self.state.doc,
+                        &self.sheets,
+                        &self.interaction,
+                    );
                     self.dirty_layout = true;
                 }
             }
@@ -929,6 +1000,41 @@ impl BaneLitApp {
                             break;
                         }
                         cur = self.state.doc.node(id).parent;
+                    }
+                    // Synthesize <form> submit when clicking a submit button inside a form
+                    if self.state.doc.node(nid).generation == nid_gen {
+                        let mut bcur = Some(nid);
+                        let mut is_submit_btn = false;
+                        while let Some(bid) = bcur {
+                            match &self.state.doc.node(bid).kind {
+                                NodeKind::Element(el) => {
+                                    is_submit_btn = (el.tag == "button"
+                                        && el.attrs.get("type").map(String::as_str)
+                                            != Some("button")
+                                        && el.attrs.get("type").map(String::as_str)
+                                            != Some("reset"))
+                                        || (el.tag == "input"
+                                            && el.attrs.get("type").map(String::as_str)
+                                                == Some("submit"));
+                                    break;
+                                }
+                                NodeKind::Text(_) => bcur = self.state.doc.node(bid).parent,
+                                NodeKind::Document => break,
+                            }
+                        }
+                        if is_submit_btn {
+                            let mut fcur = bcur.and_then(|bid| self.state.doc.node(bid).parent);
+                            while let Some(fid) = fcur {
+                                if matches!(
+                                    &self.state.doc.node(fid).kind,
+                                    NodeKind::Element(el) if el.tag == "form"
+                                ) {
+                                    let _ = self.js.dispatch_event(fid, "submit", &mut self.state);
+                                    break;
+                                }
+                                fcur = self.state.doc.node(fid).parent;
+                            }
+                        }
                     }
                 }
             }

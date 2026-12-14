@@ -396,6 +396,66 @@ fn react_compat_jsx_app_works_end_to_end() {
     assert_eq!(heading_text(&app), "React Compat Tasks (0 left)");
 }
 
+#[test]
+fn link_stylesheet_meta_lang_el_style_and_media_work() {
+    use banelit_shell::UiEvent;
+
+    let tmp = std::env::temp_dir().join(format!("banelit_css_batch7_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(
+        tmp.join("app.css"),
+        r#"
+        body { font-family: "Inter", sans-serif; cursor: pointer; }
+        .box { flex: 1; padding: 1.5rem; background: #112233; }
+        @media (max-width: 500px) { .box { padding: 4px; } }
+        "#,
+    )
+    .unwrap();
+    let html_path = tmp.join("index.html");
+    let html = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CSS Batch 7</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <div id="box" class="box">hi</div>
+  <script>
+    const b = document.getElementById("box");
+    b.style.backgroundColor = "#445566";
+  </script>
+</body>
+</html>"##;
+    std::fs::write(&html_path, html).unwrap();
+
+    let mut app = BaneLitApp::from_html(
+        html_path.to_str().unwrap(),
+        html,
+        tmp.join("storage.tsv"),
+        800,
+        600,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let box_id = app.state.doc.get_element_by_id("box").unwrap();
+    assert_eq!(
+        app.styles[box_id.0].background_color,
+        banelit_core::fx::Color::rgb(0x44, 0x55, 0x66)
+    );
+    assert_eq!(
+        app.styles[box_id.0].padding.top,
+        banelit_core::fx::Fx::from_int(24)
+    );
+    app.handle_event(UiEvent::Resize { w: 400, h: 600 });
+    assert_eq!(
+        app.styles[box_id.0].padding.top,
+        banelit_core::fx::Fx::from_int(4)
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 fn current_rss_kb() -> u64 {
     let pid = std::process::id().to_string();
     std::process::Command::new("ps")
