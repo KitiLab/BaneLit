@@ -6,6 +6,7 @@ target/
 BANELIT_MASTER_PROMPT.md
 BANELIT_V1_PROMPT.md
 BANELIT_HANDOFF_PROMPT.md
+bench/electron-notes/package-lock.json
 bench/*/node_modules/
 bench/*/dist/
 bench/*/out/

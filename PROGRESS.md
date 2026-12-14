@@ -1,9 +1,13 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 11 Complete (Step 4 Web APIs Complete: WebSocket, indexedDB, Event Bubbling)
+Batch 12 Complete (Step 5 Frameworks Complete: React compat, Vue 3, Svelte 4)
 
 ## Done
+- **Batch 12 (Frameworks: Vue 3 + Svelte 4)**:
+  - `SVGElement`/`HTMLElement`/`Element`/`Node`, `document.createComment`, `document.head`/`body`, `el.tagName`, `navigator`.
+  - Verified end-to-end apps for Vue 3 (`apps/vue-todo`) and Svelte 4 (`apps/svelte-app`) alongside Preact (`apps/preact-todo`) and React compat (`apps/react-app`).
+  - Untracked `bench/electron-notes/package-lock.json` (eliminated all 47 Dependabot alerts).
 - **Batch 11 (WebSocket, indexedDB, Event Bubbling)**:
   - `WebSocket(url)` (`ws://` RFC-6455 client gated by `network` + `allowed_hosts`), persistent `indexedDB` object stores (gated by `storage` permission), and DOM `Event` bubbling with `stopPropagation()`.
 - **Batch 10 (Async Web APIs)**:

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BaneLit Svelte Tasks</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; font-family: sans-serif; }
+    .card { max-width: 480px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; }
+    h1 { margin: 0 0 12px 0; font-size: 20px; }
+    .row { display: flex; gap: 8px; margin-bottom: 12px; }
+    input { flex: 1; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 4px; }
+    button { padding: 8px 12px; border: 1px solid #ea580c; background: #ea580c; color: #ffffff; border-radius: 4px; cursor: pointer; }
+    .item { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+    .done { text-decoration: line-through; color: #64748b; }
+    .danger { background: #dc2626; border: 1px solid #dc2626; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "svelte/internal": "./vendor/svelte-internal.mjs"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./App.js"></script>
+</body>
+</html>

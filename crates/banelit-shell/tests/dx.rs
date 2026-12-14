@@ -437,3 +437,101 @@ fn tab_focus_cycling_and_password_input_work() {
     assert_eq!(app.interaction.focused, Some(p));
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn vue3_todo_app_works_end_to_end() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/vue-todo/index.html");
+    let flush = |a: &mut BaneLitApp| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.pump_async();
+        a.render_if_needed();
+    };
+    let heading_text = |a: &BaneLitApp| -> String {
+        let id = a.state.doc.get_element_by_id("vue-heading").unwrap();
+        a.state
+            .doc
+            .node(id)
+            .children
+            .iter()
+            .fold(String::new(), |mut acc, &cid| {
+                if let banelit_core::dom::NodeKind::Text(t) = &a.state.doc.node(cid).kind {
+                    acc.push_str(t);
+                }
+                acc
+            })
+    };
+    assert_eq!(heading_text(&app), "Vue 3 Tasks (1 left)");
+
+    let inp = app.state.doc.get_element_by_id("vue-input").unwrap();
+    assert!(app.click_node(inp));
+    for ch in "Ship Vue".chars() {
+        app.handle_event(UiEvent::KeyChar { ch });
+    }
+    let add = app.state.doc.get_element_by_id("vue-add").unwrap();
+    assert!(app.click_node(add));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "Vue 3 Tasks (2 left)");
+    assert!(app.state.doc.get_element_by_id("vtoggle-3").is_some());
+
+    let t1 = app.state.doc.get_element_by_id("vtoggle-1").unwrap();
+    assert!(app.click_node(t1));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "Vue 3 Tasks (1 left)");
+
+    let d3 = app.state.doc.get_element_by_id("vdel-3").unwrap();
+    assert!(app.click_node(d3));
+    flush(&mut app);
+    assert!(app.state.doc.get_element_by_id("vtoggle-3").is_none());
+    assert_eq!(heading_text(&app), "Vue 3 Tasks (0 left)");
+}
+
+#[test]
+fn svelte4_todo_app_works_end_to_end() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/svelte-app/index.html");
+    let flush = |a: &mut BaneLitApp| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.pump_async();
+        a.render_if_needed();
+    };
+    let heading_text = |a: &BaneLitApp| -> String {
+        let id = a.state.doc.get_element_by_id("svelte-heading").unwrap();
+        a.state
+            .doc
+            .node(id)
+            .children
+            .iter()
+            .fold(String::new(), |mut acc, &cid| {
+                if let banelit_core::dom::NodeKind::Text(t) = &a.state.doc.node(cid).kind {
+                    acc.push_str(t);
+                }
+                acc
+            })
+    };
+    assert_eq!(heading_text(&app), "Svelte Tasks (1 left)");
+
+    let inp = app.state.doc.get_element_by_id("svelte-input").unwrap();
+    assert!(app.click_node(inp));
+    for ch in "Ship Svelte".chars() {
+        app.handle_event(UiEvent::KeyChar { ch });
+    }
+    let add = app.state.doc.get_element_by_id("svelte-add").unwrap();
+    assert!(app.click_node(add));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "Svelte Tasks (2 left)");
+    assert!(app.state.doc.get_element_by_id("stoggle-3").is_some());
+
+    let t1 = app.state.doc.get_element_by_id("stoggle-1").unwrap();
+    assert!(app.click_node(t1));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "Svelte Tasks (1 left)");
+
+    let d3 = app.state.doc.get_element_by_id("sdel-3").unwrap();
+    assert!(app.click_node(d3));
+    flush(&mut app);
+    assert!(app.state.doc.get_element_by_id("stoggle-3").is_none());
+    assert_eq!(heading_text(&app), "Svelte Tasks (0 left)");
+}
