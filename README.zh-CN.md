@@ -113,7 +113,7 @@ flowchart LR
 ## 基准测试（Notes 应用，macOS）
 
 - **测试机器**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz，macOS 26.7.3（`x86_64`），`1280x720` `.app` 应用包。
-- **版本**：BaneLit `0.5.0`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
+- **版本**：BaneLit `1.0.0-rc.1`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
 - **方法**：Release 构建，交替顺序运行 10 次，从外部 `Popen` 计时至首帧笔记列表渲染完成（`NOTES_VISIBLE`），`footprint` 统计所有子进程/辅助进程总和（[bench/REPORT.md](bench/REPORT.md)）。
 
 | 指标 | BaneLit | Tauri v2 | Electron |
