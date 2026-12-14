@@ -117,7 +117,7 @@ flowchart LR
 ## Benchmarks (Notes App, macOS)
 
 - **Machine**: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz, macOS 26.7.3 (`x86_64`), `1280x720` `.app` bundles.
-- **Versions**: BaneLit `0.5.0` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
+- **Versions**: BaneLit `1.0.0-rc.1` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
 - **Method**: Release builds, 10 runs in alternating order, external `Popen` to `NOTES_VISIBLE` after first painted frame, `footprint` summed across all spawned processes ([bench/REPORT.md](bench/REPORT.md)).
 
 | Metric | BaneLit | Tauri v2 | Electron |
@@ -145,8 +145,8 @@ flowchart LR
 
 - **HTML**: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<style>`, `<script>`, `<body>`, `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<p>`, `<h1>`–`<h6>`, `<ul>`, `<ol>`, `<li>`, `<span>`, `<a>`, `<strong>`, `<em>`, `<code>`, `<br>`, `<img>`, `<svg>`, `<rect>`, `<circle>`, `<line>`, `<path>`, `<button>`, `<input>`, `<textarea>`, `<dialog>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
 - **Selectors**: `*`, type, `.class`, `#id`, `A B`, `A > B`, `A, B`, `:hover`, `:focus`, `:active`, `:disabled`.
-- **Layout & Visual**: `display` (`block`, `inline`, `flex`, `table`, `table-row`, `table-cell`, `none`), `box-sizing`, `width`/`height`/`min-*`/`max-*` (`px`, `%`, `auto`), `margin`, `padding`, `border`, `border-radius`, `flex-direction`, `justify-content`, `align-items`, `flex-grow`/`shrink`/`basis`, `gap`, `overflow` (`visible`, `hidden`, `scroll`), `visibility`, `background-color`, `color`, `opacity`, `font-size`, `font-weight`, `line-height`, `text-align`.
-- Inline `style="..."` attributes are rejected; use `<style>`. Full spec: [docs/subset-spec.md](docs/subset-spec.md).
+- **Layout & Visual**: `display` (`block`, `inline`, `flex`, `grid`, `table`, `table-row`, `table-cell`, `none`), `grid-template-columns` (`px`, `fr`, `repeat`), `box-sizing`, `width`/`height`/`min-*`/`max-*` (`px`, `%`, `auto`), `margin`, `padding`, `border`, `border-radius`, `flex-direction`, `justify-content`, `align-items`, `flex-grow`/`shrink`/`basis`, `gap`, `overflow` (`visible`, `hidden`, `scroll`), `visibility`, `background-color`, `color`, `opacity`, `font-size`, `font-weight`, `line-height`, `text-align`, `direction` (`ltr`, `rtl`).
+- Inline `style="..."` attributes are rejected; use `<style>`. Full frozen spec: [docs/subset-spec.md](docs/subset-spec.md) · [Getting Started](docs/getting-started.md) · [Compatibility Policy](docs/compatibility-policy.md) · [Security Review](docs/security-review.md).
 
 ---
 
@@ -162,12 +162,11 @@ flowchart LR
 
 ---
 
-## Roadmap
+## Status & Roadmap (`1.0.0-rc.1`)
 
-- Verify Linux and Windows CI builds and cross-OS golden PNG identity.
-- Reduce macOS GUI startup toward `< 100 ms`.
-- Complete IME preedit pixel tests, RTL/Unicode bidi shaping, and platform accessibility bridges.
-- Expand parser fuzzing with `cargo-fuzz` and add more layout/render golden fixtures.
+- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (including `--features cjk`), `go test`, and `cargo-fuzz`.
+- Pending human verification ([docs/human-checks.md](docs/human-checks.md)): VoiceOver / Narrator / Orca screen-reader walk-throughs, real OS IME composition, live Windows/Linux windows, code-signing certs, and outside developer feedback.
+- Post-1.0 goals: reduce macOS GUI cold start from `~301 ms` toward `< 100 ms`.
 
 ## Contributing & License
 

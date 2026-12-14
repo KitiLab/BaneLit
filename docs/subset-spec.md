@@ -1,5 +1,7 @@
 # BaneLit HTML & CSS Subset Spec
 
+**Version**: `1.0.0-rc.1` (Frozen)
+
 Unsupported elements, attributes, selectors, properties, or values are rejected at parse time with a diagnostic (`file`, `line`, `col`, `reason`, `suggested_fix`). Never panic on bad input.
 
 ## HTML Subset

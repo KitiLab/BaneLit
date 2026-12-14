@@ -302,6 +302,16 @@ pub fn parse_html(file: &str, src: &str) -> Result<Document> {
             }
 
             if !self_closing && !VOID_TAGS.contains(&tag.as_str()) {
+                const MAX_HTML_DEPTH: usize = 128;
+                if stack.len() >= MAX_HTML_DEPTH {
+                    return Err(Diagnostic::new(
+                        file,
+                        sl,
+                        scol,
+                        format!("HTML nesting depth exceeds {MAX_HTML_DEPTH}"),
+                        "flatten deeply nested elements",
+                    ));
+                }
                 stack.push((tag, node, sl, scol));
                 current = node;
             }
@@ -468,5 +478,12 @@ mod tests {
         .unwrap();
         assert_eq!(doc.styles.len(), 1);
         assert!(doc.get_element_by_id("a").is_some());
+    }
+
+    #[test]
+    fn rejects_excessive_nesting_depth() {
+        let deep = format!("{}{}", "<div>".repeat(140), "</div>".repeat(140));
+        let err = parse_html("deep.html", &deep).unwrap_err();
+        assert!(err.reason.contains("nesting depth"));
     }
 }
