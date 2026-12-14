@@ -21,6 +21,16 @@ pub struct TimerEntry {
     pub interval_ms: Option<u64>,
 }
 
+pub enum WorkerCmd {
+    Msg(String),
+    Terminate,
+}
+
+pub struct WorkerHandle {
+    pub tx_in: mpsc::Sender<WorkerCmd>,
+    pub rx_out: Receiver<String>,
+}
+
 /// Mutable host/DOM state exposed to the JS engine during synchronous script execution.
 pub struct ScriptState {
     pub doc: Document,
@@ -33,6 +43,7 @@ pub struct ScriptState {
     pub timers: Vec<TimerEntry>,
     pub next_timer_id: u32,
     pub pending_fetches: Vec<(usize, Receiver<Result<String, String>>)>,
+    pub workers: Vec<Option<WorkerHandle>>,
     pub freed_nodes: Vec<usize>,
 }
 
@@ -50,6 +61,7 @@ impl ScriptState {
             timers: Vec::new(),
             next_timer_id: 1,
             pending_fetches: Vec::new(),
+            workers: Vec::new(),
             freed_nodes: Vec::new(),
         }
     }
@@ -746,6 +758,103 @@ impl QuickJsEngine {
                     out
                 })?,
             )?;
+            let worker_loader = loader.clone();
+            g.set(
+                "__bl_worker_spawn",
+                Function::new(ctx.clone(), move |spec: String| -> i32 {
+                    let norm = normalize_module_path("", &spec);
+                    let mem = worker_loader.modules.lock().unwrap().get(&norm).cloned();
+                    let code = match mem {
+                        Some(c) => c,
+                        None => {
+                            let Some(path) = worker_loader.resolve_disk_path(&norm) else {
+                                return -1;
+                            };
+                            let Ok(c) = std::fs::read_to_string(path) else {
+                                return -1;
+                            };
+                            c
+                        }
+                    };
+                    let (tx_in, rx_in) = mpsc::channel::<WorkerCmd>();
+                    let (tx_out, rx_out) = mpsc::channel::<String>();
+                    std::thread::spawn(move || {
+                        let Ok(rt) = Runtime::new() else {
+                            return;
+                        };
+                        let Ok(ctx) = Context::full(&rt) else {
+                            return;
+                        };
+                        let ok = ctx.with(|ctx| -> rquickjs::Result<()> {
+                            let g = ctx.globals();
+                            let tx_clone = tx_out.clone();
+                            g.set(
+                                "__bl_w_post",
+                                Function::new(ctx.clone(), move |json: String| {
+                                    let _ = tx_clone.send(json);
+                                })?,
+                            )?;
+                            ctx.eval::<(), _>(
+                                "const self = globalThis; self.onmessage = null; self.postMessage = (d) => __bl_w_post(JSON.stringify(d));",
+                            )?;
+                            ctx.eval::<(), _>(code.as_str())?;
+                            Ok(())
+                        });
+                        if ok.is_err() {
+                            return;
+                        }
+                        loop {
+                            while rt.is_job_pending() {
+                                if rt.execute_pending_job().is_err() {
+                                    break;
+                                }
+                            }
+                            match rx_in.recv_timeout(std::time::Duration::from_millis(5)) {
+                                Ok(WorkerCmd::Msg(json)) => {
+                                    let call = format!(
+                                        "if (typeof self.onmessage === 'function') self.onmessage({{ data: JSON.parse({}) }});",
+                                        js_string_literal(&json)
+                                    );
+                                    let _ = ctx.with(|ctx| ctx.eval::<(), _>(call.as_str()));
+                                }
+                                Ok(WorkerCmd::Terminate) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            }
+                        }
+                    });
+                    with_state(|st| {
+                        let id = st.workers.len() as i32;
+                        st.workers.push(Some(WorkerHandle { tx_in, rx_out }));
+                        id
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_worker_post",
+                Function::new(ctx.clone(), |id: i32, json: String| {
+                    if id >= 0 {
+                        with_state(|st| {
+                            if let Some(Some(w)) = st.workers.get(id as usize) {
+                                let _ = w.tx_in.send(WorkerCmd::Msg(json));
+                            }
+                        });
+                    }
+                })?,
+            )?;
+            g.set(
+                "__bl_worker_terminate",
+                Function::new(ctx.clone(), |id: i32| {
+                    if id >= 0 {
+                        with_state(|st| {
+                            if let Some(slot) = st.workers.get_mut(id as usize)
+                                && let Some(w) = slot.take()
+                            {
+                                let _ = w.tx_in.send(WorkerCmd::Terminate);
+                            }
+                        });
+                    }
+                })?,
+            )?;
             g.set(
                 "__bl_net_fetch",
                 Function::new(ctx.clone(), |url: String| -> String {
@@ -1029,11 +1138,25 @@ impl JsEngine for QuickJsEngine {
                 }
             }
         }
+        let mut worker_msgs = Vec::new();
+        for (wid, slot) in state.workers.iter().enumerate() {
+            if let Some(w) = slot {
+                while let Ok(json) = w.rx_out.try_recv() {
+                    worker_msgs.push((wid, json));
+                }
+            }
+        }
         let had_jobs = self._rt.is_job_pending();
-        if due.is_empty() && ready_fetches.is_empty() && !had_jobs {
+        if due.is_empty() && ready_fetches.is_empty() && worker_msgs.is_empty() && !had_jobs {
             return Ok(false);
         }
         let _guard = enter_state(state);
+        for (wid, json) in worker_msgs {
+            let call = format!("__bl_invoke_worker({wid}, {});", js_string_literal(&json));
+            self.ctx
+                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+                .map_err(|e| format!("js worker error: {e}"))?;
+        }
         for (cb_id, res) in ready_fetches {
             let call = match res {
                 Ok(body) => format!(
@@ -1500,6 +1623,83 @@ class Blob {
   arrayBuffer() { return Promise.resolve(this._bytes.buffer.slice(0)); }
   slice(start = 0, end = this._bytes.length, type = "") {
     return new Blob([this._bytes.slice(start, end)], { type });
+  }
+}
+class FileReader {
+  constructor() { this.result = null; this.onload = null; this.onloadend = null; }
+  _finish(val) {
+    queueMicrotask(() => {
+      this.result = val;
+      const ev = { target: this };
+      if (typeof this.onload === "function") this.onload(ev);
+      if (typeof this.onloadend === "function") this.onloadend(ev);
+    });
+  }
+  readAsText(blob) { this._finish(new TextDecoder().decode(blob._bytes)); }
+  readAsArrayBuffer(blob) { this._finish(blob._bytes.buffer.slice(0)); }
+  readAsDataURL(blob) {
+    let bin = "";
+    for (let i = 0; i < blob._bytes.length; i++) bin += String.fromCharCode(blob._bytes[i]);
+    this._finish("data:" + (blob.type || "application/octet-stream") + ";base64," + btoa(bin));
+  }
+}
+class ReadableStream {
+  constructor(source = {}) {
+    this._queue = [];
+    this._closed = false;
+    this._waiters = [];
+    this._locked = false;
+    this._source = source;
+    const ctrl = {
+      enqueue: (chunk) => {
+        if (this._waiters.length) this._waiters.shift().resolve({ value: chunk, done: false });
+        else this._queue.push(chunk);
+      },
+      close: () => {
+        this._closed = true;
+        while (this._waiters.length) this._waiters.shift().resolve({ value: undefined, done: true });
+      }
+    };
+    if (typeof source.start === "function") source.start(ctrl);
+  }
+  get locked() { return this._locked; }
+  getReader() {
+    if (this._locked) throw new TypeError("ReadableStream is locked");
+    this._locked = true;
+    const stream = this;
+    return {
+      read() {
+        if (stream._queue.length) return Promise.resolve({ value: stream._queue.shift(), done: false });
+        if (stream._closed) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve, reject) => stream._waiters.push({ resolve, reject }));
+      },
+      cancel() { stream._closed = true; return Promise.resolve(); },
+      releaseLock() { stream._locked = false; }
+    };
+  }
+}
+const __bl_workers = {};
+function __bl_invoke_worker(id, json) {
+  const w = __bl_workers[id];
+  if (!w) return;
+  const ev = { data: JSON.parse(json), target: w };
+  if (typeof w.onmessage === "function") w.onmessage(ev);
+  if (w._listeners.message) for (const fn of w._listeners.message.slice()) fn.call(w, ev);
+}
+class Worker {
+  constructor(url) {
+    this.onmessage = null;
+    this._listeners = {};
+    this._id = __bl_worker_spawn(String(url));
+    if (this._id < 0) throw new Error("Worker failed to load: " + url);
+    __bl_workers[this._id] = this;
+  }
+  postMessage(data) { __bl_worker_post(this._id, JSON.stringify(data)); }
+  terminate() { delete __bl_workers[this._id]; __bl_worker_terminate(this._id); }
+  addEventListener(t, fn) {
+    const k = String(t);
+    if (!this._listeners[k]) this._listeners[k] = [];
+    this._listeners[k].push(fn);
   }
 }
 const crypto = {
@@ -2011,6 +2211,62 @@ mod tests {
             state.doc.get_attribute(out, "data-res"),
             Some("1|#/active|1|1|two|hi✓|banelit|11|36|2")
         );
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn worker_stream_and_filereader_work() {
+        let doc = parse_html(
+            "wk.html",
+            "<html><body><div id=\"out\"></div></body></html>",
+        )
+        .unwrap();
+        let tmp = std::env::temp_dir().join("banelit_worker_test.tsv");
+        let _ = std::fs::remove_file(&tmp);
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.register_module(
+            "worker.js",
+            "self.onmessage = (e) => { self.postMessage({ doubled: e.data.n * 2 }); };",
+        );
+        js.eval(
+            r#"
+            const out = document.getElementById("out");
+            const w = new Worker("./worker.js");
+            w.onmessage = (e) => {
+              out.setAttribute("data-w", String(e.data.doubled));
+              w.terminate();
+            };
+            w.postMessage({ n: 21 });
+
+            const fr = new FileReader();
+            fr.onload = () => out.setAttribute("data-fr", fr.result);
+            fr.readAsText(new Blob(["abc"], { type: "text/plain" }));
+
+            const rs = new ReadableStream({
+              start(ctrl) { ctrl.enqueue("x"); ctrl.close(); }
+            });
+            rs.getReader().read().then((r) => out.setAttribute("data-rs", String(r.value)));
+            "#,
+            &mut state,
+        )
+        .unwrap();
+
+        for _ in 0..40 {
+            let _ = js.pump_timers(&mut state);
+            let out = state.doc.get_element_by_id("out").unwrap();
+            if state.doc.get_attribute(out, "data-w").is_some()
+                && state.doc.get_attribute(out, "data-fr").is_some()
+                && state.doc.get_attribute(out, "data-rs").is_some()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(state.doc.get_attribute(out, "data-w"), Some("42"));
+        assert_eq!(state.doc.get_attribute(out, "data-fr"), Some("abc"));
+        assert_eq!(state.doc.get_attribute(out, "data-rs"), Some("x"));
         let _ = std::fs::remove_file(&tmp);
     }
 }
