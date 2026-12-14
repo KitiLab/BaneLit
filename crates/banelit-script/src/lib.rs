@@ -1042,6 +1042,62 @@ impl QuickJsEngine {
                     })
                 })?,
             )?;
+            g.set(
+                "__bl_app_notify",
+                Function::new(ctx.clone(), |title: String, body: String| -> String {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Notifications)
+                            != PermissionDecision::Allow
+                        {
+                            return "permission denied".to_string();
+                        }
+                        match st.host.notify(&title, &body) {
+                            Ok(()) => "ok".to_string(),
+                            Err(e) => e,
+                        }
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_app_open_external",
+                Function::new(ctx.clone(), |url: String| -> String {
+                    let allowed = with_state(|st| st.permissions.is_host_allowed(&url));
+                    if !allowed {
+                        return "permission denied".to_string();
+                    }
+                    #[cfg(target_os = "macos")]
+                    let res = std::process::Command::new("open").arg(&url).status();
+                    #[cfg(target_os = "linux")]
+                    let res = std::process::Command::new("xdg-open").arg(&url).status();
+                    #[cfg(target_os = "windows")]
+                    let res = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .status();
+                    match res {
+                        Ok(s) if s.success() => "ok".to_string(),
+                        Ok(s) => format!("exit {s}"),
+                        Err(e) => e.to_string(),
+                    }
+                })?,
+            )?;
+            g.set(
+                "__bl_app_single_instance",
+                Function::new(ctx.clone(), |name: String| -> bool {
+                    let clean: String = name
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                        .collect();
+                    if clean.is_empty() {
+                        return false;
+                    }
+                    let path = std::env::temp_dir().join(format!("banelit_lock_{clean}.pid"));
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)
+                        .is_ok()
+                })?,
+            )?;
 
             ctx.eval::<(), _>(DOM_SHIM)?;
             Ok(())
@@ -2032,7 +2088,10 @@ const clipboard = {
 const app = {
   setMenu(items) { return __bl_app_set_menu((items || []).map(String).join("\n")); },
   setTray(title) { return __bl_app_set_tray(String(title)); },
-  openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); }
+  openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); },
+  notify(title, body) { return __bl_app_notify(String(title), String(body || "")); },
+  openExternal(url) { return __bl_app_open_external(String(url)); },
+  acquireSingleInstance(name) { return __bl_app_single_instance(String(name)); }
 };
 "##;
 
@@ -2605,6 +2664,55 @@ mod tests {
         assert_eq!(state.doc.get_attribute(out, "data-ws"), Some("ping"));
         assert_eq!(state.doc.get_attribute(out, "data-idb"), Some("saved"));
         assert_eq!(state.doc.get_attribute(out, "data-bub"), Some("2"));
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn desktop_notify_open_external_and_single_instance() {
+        use banelit_core::host::{HostEvent, ReplayHost};
+
+        let lock_name = format!("test_lock_{}", std::process::id());
+        let lock_path = std::env::temp_dir().join(format!("banelit_lock_{lock_name}.pid"));
+        let _ = std::fs::remove_file(&lock_path);
+
+        let doc = parse_html("d.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_desktop_test.tsv");
+        let events = vec![
+            HostEvent::ReadFile(Err("missing".into())),
+            HostEvent::Notify(Ok(())),
+        ];
+        let mut state = ScriptState::new(doc, Box::new(ReplayHost::new(events)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+
+        // Deny by default
+        js.eval(
+            &format!(
+                r#"
+                const deniedN = app.notify("Hi", "Body");
+                const deniedE = app.openExternal("https://evil.example.com");
+                const first = app.acquireSingleInstance("{lock_name}");
+                const second = app.acquireSingleInstance("{lock_name}");
+                document.getElementById("out").setAttribute("data-a", [deniedN, deniedE, first, second].join("|"));
+                "#
+            ),
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(
+            state.doc.get_attribute(out, "data-a"),
+            Some("permission denied|permission denied|true|false")
+        );
+
+        state.permissions.notifications = true;
+        js.eval(
+            r#"document.getElementById("out").setAttribute("data-n", app.notify("Hi", "Body"));"#,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(state.doc.get_attribute(out, "data-n"), Some("ok"));
+        let _ = std::fs::remove_file(&lock_path);
         let _ = std::fs::remove_file(&tmp);
     }
 }

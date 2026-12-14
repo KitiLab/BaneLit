@@ -1,9 +1,13 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 12 Complete (Step 5 Frameworks Complete: React compat, Vue 3, Svelte 4)
+Batch 13 Complete (Step 6 Desktop: Windows dialogs, OS notifications, openExternal, single-instance lock)
 
 ## Done
+- **Batch 13 (Desktop OS Integrations)**:
+  - Windows PowerShell `OpenFileDialog` / `SaveFileDialog` (env-var parameterized).
+  - Permissioned `app.notify(title, body)` (`Permission::Notifications`, `HostEvent::Notify`, macOS/Linux/Windows).
+  - Permissioned `app.openExternal(url)` (host-allowlisted) and `app.acquireSingleInstance(name)` (OS lockfile).
 - **Batch 12 (Frameworks: Vue 3 + Svelte 4)**:
   - `SVGElement`/`HTMLElement`/`Element`/`Node`, `document.createComment`, `document.head`/`body`, `el.tagName`, `navigator`.
   - Verified end-to-end apps for Vue 3 (`apps/vue-todo`) and Svelte 4 (`apps/svelte-app`) alongside Preact (`apps/preact-todo`) and React compat (`apps/react-app`).

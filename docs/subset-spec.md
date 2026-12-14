@@ -57,6 +57,9 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)
 - `console.log(...)`
 - `net.fetch(url)` (v0.4, permissioned host allowlist with per-redirect checks, replayable via `Host`)
-- `dialog.openFile(title)`, `dialog.saveFile(title, defaultName)` (v0.4, macOS/Linux only; returns `"unsupported"` on Windows; replayable via `Host`)
+- `dialog.openFile(title)`, `dialog.saveFile(title, defaultName)` (v0.4+, macOS/Linux/Windows native OS dialogs; replayable via `Host`)
 - `clipboard.readText()`, `clipboard.writeText(text)` (v0.4, permissioned, replayable via `Host`)
+- `app.notify(title, body)` (permissioned OS desktop notification, replayable via `Host`)
+- `app.openExternal(url)` (permissioned `http://`/`https://` host-allowlisted OS browser launch)
+- `app.acquireSingleInstance(name)` (OS lockfile single-instance check)
 - `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (unsupported; permission-gated and returns `"unsupported"`)
