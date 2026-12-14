@@ -75,5 +75,5 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 - **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js` + `compat.module.js`)**:
   - Multi-file `apps/preact-todo/` (`importmap`, `TodoItem`, `FilterBar`, `useState`, keyed list, checkbox/radio/select) runs end-to-end (add, toggle, filter, delete) and bundles into a single `.app`.
   - Multi-file `apps/react-app/` (`preact/compat` via `importmap`, zero-Node `.jsx` transpilation, `React.createElement`, `useState`, keyed list, `<form>` submit synthesis) runs end-to-end (add, toggle, delete).
-  - Remaining framework blockers: `Event` bubbling for all event types; `WebSocket`, `IndexedDB`; Vue and Svelte real apps.
+  - Remaining framework blockers: Vue and Svelte real apps; desktop OS integrations (menus, tray, multi-window, installers) and media (`<canvas>`, transitions, audio/video).
 

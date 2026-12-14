@@ -1,9 +1,11 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 10 Complete (Web Workers, ReadableStream, FileReader)
+Batch 11 Complete (Step 4 Web APIs Complete: WebSocket, indexedDB, Event Bubbling)
 
 ## Done
+- **Batch 11 (WebSocket, indexedDB, Event Bubbling)**:
+  - `WebSocket(url)` (`ws://` RFC-6455 client gated by `network` + `allowed_hosts`), persistent `indexedDB` object stores (gated by `storage` permission), and DOM `Event` bubbling with `stopPropagation()`.
 - **Batch 10 (Async Web APIs)**:
   - `Worker(url)`: real OS-thread QuickJS runtime confined to app directory with `postMessage`/`onmessage`/`terminate()`.
   - `ReadableStream` (`getReader()`, `read()`, `cancel()`, `releaseLock()`) and `FileReader` (`readAsText`, `readAsDataURL`, `readAsArrayBuffer`).

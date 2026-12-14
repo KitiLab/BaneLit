@@ -12,6 +12,7 @@ use rquickjs::loader::{Loader, Resolver};
 use rquickjs::{Context, Ctx, Function, Module, Runtime};
 
 pub mod jsx;
+pub mod ws;
 
 #[derive(Debug, Clone)]
 pub struct TimerEntry {
@@ -44,6 +45,7 @@ pub struct ScriptState {
     pub next_timer_id: u32,
     pub pending_fetches: Vec<(usize, Receiver<Result<String, String>>)>,
     pub workers: Vec<Option<WorkerHandle>>,
+    pub websockets: Vec<Option<ws::WsHandle>>,
     pub freed_nodes: Vec<usize>,
 }
 
@@ -62,6 +64,7 @@ impl ScriptState {
             next_timer_id: 1,
             pending_fetches: Vec::new(),
             workers: Vec::new(),
+            websockets: Vec::new(),
             freed_nodes: Vec::new(),
         }
     }
@@ -856,6 +859,58 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_ws_connect",
+                Function::new(ctx.clone(), |raw_url: String| -> i32 {
+                    let allowed = with_state(|st| {
+                        if st.permissions.check(Permission::Network) != PermissionDecision::Allow {
+                            return false;
+                        }
+                        ws::parse_ws_url(&raw_url)
+                            .is_ok_and(|(_, _, _, http_u)| st.permissions.is_host_allowed(&http_u))
+                    });
+                    if !allowed {
+                        return -2;
+                    }
+                    let Ok(handle) = ws::connect_ws(&raw_url) else {
+                        return -1;
+                    };
+                    with_state(|st| {
+                        let id = st.websockets.len() as i32;
+                        st.websockets.push(Some(handle));
+                        id
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_ws_send",
+                Function::new(ctx.clone(), |id: i32, text: String| -> bool {
+                    if id < 0 {
+                        return false;
+                    }
+                    with_state(|st| {
+                        if let Some(Some(w)) = st.websockets.get(id as usize) {
+                            w.tx.send(ws::WsCmd::SendText(text)).is_ok()
+                        } else {
+                            false
+                        }
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_ws_close",
+                Function::new(ctx.clone(), |id: i32| {
+                    if id >= 0 {
+                        with_state(|st| {
+                            if let Some(slot) = st.websockets.get_mut(id as usize)
+                                && let Some(w) = slot.take()
+                            {
+                                let _ = w.tx.send(ws::WsCmd::Close);
+                            }
+                        });
+                    }
+                })?,
+            )?;
+            g.set(
                 "__bl_net_fetch",
                 Function::new(ctx.clone(), |url: String| -> String {
                     with_state(|st| {
@@ -1088,20 +1143,41 @@ impl JsEngine for QuickJsEngine {
         event_type: &str,
         state: &mut ScriptState,
     ) -> Result<(), String> {
-        let cb_ids = state
-            .listeners
-            .get(&(node.0, event_type.to_string()))
-            .cloned()
-            .unwrap_or_default();
-        if cb_ids.is_empty() {
+        let mut chain = Vec::new();
+        let mut cur = Some(node);
+        while let Some(cid) = cur {
+            let cb_ids = state
+                .listeners
+                .get(&(cid.0, event_type.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            if !cb_ids.is_empty() {
+                chain.push((cid, cb_ids));
+            }
+            cur = state.doc.node(cid).parent;
+        }
+        if chain.is_empty() {
             return Ok(());
         }
         let _guard = enter_state(state);
-        for cb_id in cb_ids {
-            let call = format!("__bl_invoke({cb_id}, {}, {:?});", node.0, event_type);
-            self.ctx
-                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
-                .map_err(|e| format!("js event error: {e}"))?;
+        for (cid, cb_ids) in chain {
+            let mut stopped = false;
+            for cb_id in cb_ids {
+                let call = format!(
+                    "__bl_invoke({cb_id}, {}, {}, {:?});",
+                    node.0, cid.0, event_type
+                );
+                let did_stop = self
+                    .ctx
+                    .with(|ctx| ctx.eval::<bool, _>(call.as_str()))
+                    .map_err(|e| format!("js event error: {e}"))?;
+                if did_stop {
+                    stopped = true;
+                }
+            }
+            if stopped {
+                break;
+            }
         }
         self.drain_jobs()?;
         Ok(())
@@ -1146,11 +1222,40 @@ impl JsEngine for QuickJsEngine {
                 }
             }
         }
+        let mut ws_events = Vec::new();
+        for (wsid, slot) in state.websockets.iter().enumerate() {
+            if let Some(w) = slot {
+                while let Ok(ev) = w.rx.try_recv() {
+                    ws_events.push((wsid, ev));
+                }
+            }
+        }
         let had_jobs = self._rt.is_job_pending();
-        if due.is_empty() && ready_fetches.is_empty() && worker_msgs.is_empty() && !had_jobs {
+        if due.is_empty()
+            && ready_fetches.is_empty()
+            && worker_msgs.is_empty()
+            && ws_events.is_empty()
+            && !had_jobs
+        {
             return Ok(false);
         }
         let _guard = enter_state(state);
+        for (wsid, ev) in ws_events {
+            let (kind, data) = match ev {
+                ws::WsEvent::Open => ("open", String::new()),
+                ws::WsEvent::Message(m) => ("message", m),
+                ws::WsEvent::Close => ("close", String::new()),
+                ws::WsEvent::Error(e) => ("error", e),
+            };
+            let call = format!(
+                "__bl_invoke_ws({wsid}, {:?}, {});",
+                kind,
+                js_string_literal(&data)
+            );
+            self.ctx
+                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+                .map_err(|e| format!("js ws error: {e}"))?;
+        }
         for (wid, json) in worker_msgs {
             let call = format!("__bl_invoke_worker({wid}, {});", js_string_literal(&json));
             self.ctx
@@ -1377,12 +1482,21 @@ function __bl_wrap(id) {
   __bl_nodes[id] = el;
   return el;
 }
-function __bl_invoke(cbId, nodeId, type) {
+function __bl_invoke(cbId, targetId, currentId, type) {
   const fn = __bl_cbs[cbId];
+  let stopped = false;
   if (fn) {
-    const target = __bl_wrap(nodeId);
-    fn.call(target, { type: type, target: target, currentTarget: target, preventDefault() {}, stopPropagation() {} });
+    const target = __bl_wrap(targetId);
+    const current = __bl_wrap(currentId);
+    fn.call(current, {
+      type: type,
+      target: target,
+      currentTarget: current,
+      preventDefault() {},
+      stopPropagation() { stopped = true; }
+    });
   }
+  return stopped;
 }
 function __bl_invoke_cb(cbId) {
   const fn = __bl_cbs[cbId];
@@ -1746,6 +1860,114 @@ const history = {
   replaceState(state, _title, url) {
     this.state = state;
     if (url != null) __bl_loc_url = new URL(String(url), __bl_loc_url.href);
+  }
+};
+const __bl_wss = {};
+function __bl_invoke_ws(id, kind, data) {
+  const ws = __bl_wss[id];
+  if (!ws) return;
+  if (kind === "open") {
+    ws.readyState = 1;
+    const ev = { type: "open", target: ws };
+    if (typeof ws.onopen === "function") ws.onopen(ev);
+  } else if (kind === "message") {
+    const ev = { type: "message", data: data, target: ws };
+    if (typeof ws.onmessage === "function") ws.onmessage(ev);
+  } else if (kind === "error") {
+    const ev = { type: "error", message: data, target: ws };
+    if (typeof ws.onerror === "function") ws.onerror(ev);
+  } else if (kind === "close") {
+    ws.readyState = 3;
+    delete __bl_wss[id];
+    const ev = { type: "close", target: ws };
+    if (typeof ws.onclose === "function") ws.onclose(ev);
+  }
+}
+class WebSocket {
+  constructor(url) {
+    this.url = String(url);
+    this.readyState = 0;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onclose = null;
+    const id = __bl_ws_connect(this.url);
+    if (id === -2) throw new Error("WebSocket blocked by permission policy: " + this.url);
+    if (id < 0) throw new Error("WebSocket connection failed: " + this.url);
+    this._id = id;
+    __bl_wss[id] = this;
+  }
+  send(data) {
+    if (this.readyState !== 1) throw new Error("WebSocket is not open");
+    __bl_ws_send(this._id, String(data));
+  }
+  close() {
+    this.readyState = 2;
+    delete __bl_wss[this._id];
+    __bl_ws_close(this._id);
+  }
+}
+const indexedDB = {
+  open(name, version = 1) {
+    const dbName = String(name);
+    const req = { result: null, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+    const metaKey = "__idb_meta__:" + dbName;
+    const prev = JSON.parse(localStorage.getItem(metaKey) || '{"version":0,"stores":[]}');
+    const db = {
+      name: dbName,
+      version: Number(version),
+      objectStoreNames: prev.stores.slice(),
+      createObjectStore(storeName) {
+        const sn = String(storeName);
+        if (!this.objectStoreNames.includes(sn)) this.objectStoreNames.push(sn);
+        return { name: sn };
+      },
+      transaction(storeName) {
+        const sn = String(Array.isArray(storeName) ? storeName[0] : storeName);
+        const prefix = "__idb__:" + dbName + ":" + sn + ":";
+        return {
+          objectStore() {
+            const wrapReq = (val) => {
+              const r = { result: val, onsuccess: null, onerror: null };
+              queueMicrotask(() => { if (typeof r.onsuccess === "function") r.onsuccess({ target: r }); });
+              return r;
+            };
+            return {
+              put(val, key) {
+                const k = key != null ? String(key) : String(val && val.id != null ? val.id : Date.now());
+                localStorage.setItem(prefix + k, JSON.stringify(val));
+                return wrapReq(k);
+              },
+              get(key) {
+                const raw = localStorage.getItem(prefix + String(key));
+                return wrapReq(raw != null ? JSON.parse(raw) : undefined);
+              },
+              delete(key) {
+                localStorage.removeItem(prefix + String(key));
+                return wrapReq(undefined);
+              },
+              getAll() {
+                const all = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                  const k = localStorage.key(i);
+                  if (k && k.startsWith(prefix)) all.push(JSON.parse(localStorage.getItem(k)));
+                }
+                return wrapReq(all);
+              }
+            };
+          }
+        };
+      }
+    };
+    queueMicrotask(() => {
+      req.result = db;
+      if (prev.version < Number(version) && typeof req.onupgradeneeded === "function") {
+        req.onupgradeneeded({ target: req });
+      }
+      localStorage.setItem(metaKey, JSON.stringify({ version: Number(version), stores: db.objectStoreNames }));
+      if (typeof req.onsuccess === "function") req.onsuccess({ target: req });
+    });
+    return req;
   }
 };
 const window = globalThis;
@@ -2267,6 +2489,101 @@ mod tests {
         assert_eq!(state.doc.get_attribute(out, "data-w"), Some("42"));
         assert_eq!(state.doc.get_attribute(out, "data-fr"), Some("abc"));
         assert_eq!(state.doc.get_attribute(out, "data-rs"), Some("x"));
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn websocket_indexeddb_and_event_bubbling_work() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        // 1. Real local RFC-6455 WebSocket echo server
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+                );
+                // Read masked client text frame and echo it back unmasked
+                let mut hdr = [0u8; 6];
+                if s.read_exact(&mut hdr).is_ok() {
+                    let len = (hdr[1] & 0x7f) as usize;
+                    let mask = &hdr[2..6];
+                    let mut payload = vec![0u8; len];
+                    if s.read_exact(&mut payload).is_ok() {
+                        for (i, b) in payload.iter_mut().enumerate() {
+                            *b ^= mask[i & 3];
+                        }
+                        let mut reply = vec![0x81u8, payload.len() as u8];
+                        reply.extend_from_slice(&payload);
+                        let _ = s.write_all(&reply);
+                    }
+                }
+            }
+        });
+
+        let doc = parse_html(
+            "ws.html",
+            "<html><body><div id=\"parent\"><button id=\"child\">go</button></div><div id=\"out\"></div></body></html>",
+        )
+        .unwrap();
+        let tmp = std::env::temp_dir().join("banelit_ws_idb_test.tsv");
+        let _ = std::fs::remove_file(&tmp);
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.network = true;
+        state.permissions.allowed_hosts = vec!["127.0.0.1".into()];
+        state.permissions.storage = true;
+
+        let mut js = QuickJsEngine::new().unwrap();
+        let script = format!(
+            r#"
+            const out = document.getElementById("out");
+            let bubbled = 0;
+            document.getElementById("parent").addEventListener("click", () => {{ bubbled++; }});
+            document.getElementById("child").addEventListener("click", () => {{ bubbled++; }});
+
+            const ws = new WebSocket("ws://127.0.0.1:{port}/chat");
+            ws.onopen = () => ws.send("ping");
+            ws.onmessage = (e) => {{ out.setAttribute("data-ws", e.data); ws.close(); }};
+
+            const req = indexedDB.open("notes", 1);
+            req.onupgradeneeded = (e) => e.target.result.createObjectStore("items");
+            req.onsuccess = (e) => {{
+              const db = e.target.result;
+              const store = db.transaction("items").objectStore("items");
+              store.put({{ id: "k1", txt: "saved" }}).onsuccess = () => {{
+                store.get("k1").onsuccess = (g) => out.setAttribute("data-idb", g.target.result.txt);
+              }};
+            }};
+            window.__getBubbled = () => bubbled;
+            "#
+        );
+        js.eval(&script, &mut state).unwrap();
+        let child = state.doc.get_element_by_id("child").unwrap();
+        js.dispatch_event(child, "click", &mut state).unwrap();
+
+        for _ in 0..50 {
+            let _ = js.pump_timers(&mut state);
+            let out = state.doc.get_element_by_id("out").unwrap();
+            if state.doc.get_attribute(out, "data-ws").is_some()
+                && state.doc.get_attribute(out, "data-idb").is_some()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        js.eval(
+            "document.getElementById('out').setAttribute('data-bub', String(window.__getBubbled()));",
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(state.doc.get_attribute(out, "data-ws"), Some("ping"));
+        assert_eq!(state.doc.get_attribute(out, "data-idb"), Some("saved"));
+        assert_eq!(state.doc.get_attribute(out, "data-bub"), Some("2"));
         let _ = std::fs::remove_file(&tmp);
     }
 }
