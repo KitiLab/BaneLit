@@ -79,3 +79,51 @@ fn ime_preedit_and_commit_updates_focused_input() {
     let inp = app.find_by_role_and_label("textbox", "New task").unwrap();
     assert_eq!(app.state.doc.get_attribute(inp, "value"), Some("日本"));
 }
+
+#[test]
+fn checkbox_label_for_border_bottom_and_text_decoration() {
+    use banelit_core::host::NativeHost;
+    use banelit_shell::UiEvent;
+
+    let html = r#"<!DOCTYPE html>
+<html><head><style>
+.row { padding: 10px; border-bottom: 1px solid #cbd5e1; display: flex; gap: 8px; align-items: center; }
+.done { text-decoration: line-through; color: #64748b; }
+</style></head>
+<body>
+  <div class="row">
+    <input id="chk" type="checkbox" />
+    <label id="lbl" for="chk" class="done">Task</label>
+  </div>
+  <div id="out">0</div>
+  <script>
+    document.getElementById("chk").addEventListener("change", () => {
+      document.getElementById("out").textContent = "1";
+    });
+  </script>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_chk_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "chk.html",
+        html,
+        storage.clone(),
+        400,
+        160,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+
+    // Click label -> forwards to checkbox, toggles checked, dispatches change
+    assert!(app.click_by_role_and_label("generic", "Task"));
+    let chk = app.state.doc.get_element_by_id("chk").unwrap();
+    assert_eq!(app.state.doc.get_attribute(chk, "checked"), Some(""));
+    app.render_if_needed();
+    let out = app.state.doc.get_element_by_id("out").unwrap();
+    let text_id = app.state.doc.node(out).children[0];
+    match &app.state.doc.node(text_id).kind {
+        banelit_core::dom::NodeKind::Text(t) => assert_eq!(t, "1"),
+        _ => panic!("expected text"),
+    }
+    let _ = std::fs::remove_file(&storage);
+}

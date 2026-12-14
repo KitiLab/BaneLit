@@ -219,6 +219,7 @@ fn layout_node(
     };
 
     let is_replaced = matches!(label.as_str(), "img" | "svg");
+    let is_checkbox = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("checkbox"));
 
     let padding = style.padding;
     let border = style.border_width;
@@ -239,6 +240,8 @@ fn layout_node(
                     .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(vw, _)| vw))
                     .unwrap_or_else(|| Fx::from_int(100));
                 Some(w + style.h_pad_border())
+            } else if is_checkbox {
+                Some(Fx::from_int(16) + style.h_pad_border())
             } else {
                 None
             }
@@ -293,6 +296,8 @@ fn layout_node(
                     .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(_, vh)| vh))
                     .unwrap_or_else(|| Fx::from_int(100));
                 Some(h + style.v_pad_border())
+            } else if is_checkbox {
+                Some(Fx::from_int(16) + style.v_pad_border())
             } else {
                 None
             }

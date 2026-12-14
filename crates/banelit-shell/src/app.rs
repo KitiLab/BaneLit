@@ -694,10 +694,23 @@ impl BaneLitApp {
                     self.relayout_if_needed();
                     return;
                 }
-                let hit = self
+                let raw_hit = self
                     .layout
                     .as_ref()
                     .and_then(|r| hit_test(r, lx, ly + self.scroll_y, &paint_scrolls));
+                let hit = raw_hit.and_then(|nid| {
+                    let mut cur = Some(nid);
+                    while let Some(id) = cur {
+                        if let NodeKind::Element(el) = &self.state.doc.node(id).kind
+                            && el.tag == "label"
+                            && let Some(target_id) = el.attrs.get("for")
+                        {
+                            return self.state.doc.get_element_by_id(target_id).or(Some(nid));
+                        }
+                        cur = self.state.doc.node(id).parent;
+                    }
+                    Some(nid)
+                });
                 let old_focus = self.interaction.focused;
                 self.interaction.focused = hit;
                 if old_focus != hit {
@@ -710,7 +723,22 @@ impl BaneLitApp {
                     self.dirty_paint = true;
                 }
                 if let Some(nid) = hit {
-                    if let NodeKind::Element(el) = &self.state.doc.node(nid).kind
+                    let is_checkbox = matches!(
+                        &self.state.doc.node(nid).kind,
+                        NodeKind::Element(el)
+                            if el.tag == "input"
+                                && el.attrs.get("type").map(String::as_str) == Some("checkbox")
+                                && !el.attrs.contains_key("disabled")
+                    );
+                    if is_checkbox {
+                        if self.state.doc.get_attribute(nid, "checked").is_some() {
+                            self.state.doc.remove_attribute(nid, "checked");
+                        } else {
+                            self.state.doc.set_attribute(nid, "checked", "");
+                        }
+                        self.dirty_paint = true;
+                        let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                    } else if let NodeKind::Element(el) = &self.state.doc.node(nid).kind
                         && (el.tag == "input" || el.tag == "textarea")
                     {
                         let attr_val = self

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use banelit_core::css::{BorderStyle, ComputedStyle, Direction, Edges, Overflow, Visibility};
+use banelit_core::css::{
+    BorderStyle, ComputedStyle, Direction, Edges, Overflow, TextDecoration, Visibility,
+};
 use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::fx::{Color, Fx};
 use banelit_layout::LayoutBox;
@@ -202,6 +204,49 @@ fn emit_box(
                 h: dh,
                 image,
             });
+        } else if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("checkbox")
+        {
+            let checked = el.attrs.contains_key("checked");
+            let bg = if checked {
+                Color::rgba(37, 99, 235, 255)
+            } else {
+                Color::rgba(255, 255, 255, 255)
+            };
+            let bw = scale_px(Fx::ONE, scale).max(1);
+            dl.items.push(DisplayItem::FillRect {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                color: apply_opacity(bg, opacity),
+                radius: scale_px(Fx::from_int(3), scale),
+            });
+            dl.items.push(DisplayItem::StrokeBorder {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                widths: Edges::all(bw),
+                color: apply_opacity(
+                    if checked {
+                        Color::rgba(37, 99, 235, 255)
+                    } else {
+                        Color::rgba(100, 116, 139, 255)
+                    },
+                    opacity,
+                ),
+            });
+            if checked && dw >= 6 && dh >= 6 {
+                let pad = (dw / 4).max(2);
+                dl.items.push(DisplayItem::FillRect {
+                    x: dx + pad,
+                    y: dy + pad,
+                    w: (dw - pad * 2).max(2),
+                    h: (dh - pad * 2).max(2),
+                    color: apply_opacity(Color::rgba(255, 255, 255, 255), opacity),
+                    radius: 1,
+                });
+            }
         } else if el.tag == "svg" {
             let scene = extract_svg_scene(
                 d,
@@ -224,18 +269,40 @@ fn emit_box(
             for run in &line.runs {
                 let run_st = &styles[run.node.0];
                 if run_st.visibility == Visibility::Visible && run_st.color.a > 0 {
+                    let tx = scale_px(run.x, scale);
+                    let ty = scale_px(run.y - child_scroll_fx, scale);
+                    let fs = if scale == Fx::ONE {
+                        run.font_size
+                    } else {
+                        run.font_size.mul_fx(scale)
+                    };
+                    let col = apply_opacity(run_st.color, opacity);
                     dl.items.push(DisplayItem::DrawText {
-                        x: scale_px(run.x, scale),
-                        y: scale_px(run.y - child_scroll_fx, scale),
+                        x: tx,
+                        y: ty,
                         text: run.text.clone(),
-                        font_size: if scale == Fx::ONE {
-                            run.font_size
-                        } else {
-                            run.font_size.mul_fx(scale)
-                        },
-                        color: apply_opacity(run_st.color, opacity),
+                        font_size: fs,
+                        color: col,
                         rtl: run_st.direction == Direction::Rtl,
                     });
+                    if run_st.text_decoration != TextDecoration::None {
+                        let tw = scale_px(run.width, scale).max(1);
+                        let th = scale_px(Fx::ONE, scale).max(1);
+                        let fs_px = fs.to_int_round();
+                        let line_y = match run_st.text_decoration {
+                            TextDecoration::Underline => ty + (fs_px * 9) / 10,
+                            TextDecoration::LineThrough => ty + (fs_px * 45) / 100,
+                            TextDecoration::None => ty,
+                        };
+                        dl.items.push(DisplayItem::FillRect {
+                            x: tx,
+                            y: line_y,
+                            w: tw,
+                            h: th,
+                            color: col,
+                            radius: 0,
+                        });
+                    }
                 }
             }
         }

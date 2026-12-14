@@ -25,11 +25,9 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
             if matches!(el.tag.as_str(), "head" | "style" | "script" | "title") {
                 return None;
             }
-            let role = el
-                .attrs
-                .get("role")
-                .cloned()
-                .unwrap_or_else(|| default_role(&el.tag).to_string());
+            let role = el.attrs.get("role").cloned().unwrap_or_else(|| {
+                default_role(&el.tag, el.attrs.get("type").map(String::as_str)).to_string()
+            });
             let label = el
                 .attrs
                 .get("aria-label")
@@ -37,7 +35,18 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
                 .or_else(|| el.attrs.get("placeholder").cloned())
                 .unwrap_or_else(|| collect_direct_text(doc, id));
             let disabled = el.attrs.contains_key("disabled");
-            let value = if matches!(el.tag.as_str(), "input" | "textarea") {
+            let value = if el.tag == "input"
+                && el.attrs.get("type").map(String::as_str) == Some("checkbox")
+            {
+                Some(
+                    if el.attrs.contains_key("checked") {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                    .to_string(),
+                )
+            } else if matches!(el.tag.as_str(), "input" | "textarea") {
                 Some(el.attrs.get("value").cloned().unwrap_or_default())
             } else {
                 None
@@ -59,9 +68,10 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
     }
 }
 
-fn default_role(tag: &str) -> &'static str {
+fn default_role(tag: &str, input_type: Option<&str>) -> &'static str {
     match tag {
         "button" => "button",
+        "input" if input_type == Some("checkbox") => "checkbox",
         "input" | "textarea" => "textbox",
         "dialog" => "dialog",
         "menu" => "menu",

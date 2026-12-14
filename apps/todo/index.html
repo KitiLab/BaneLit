@@ -6,8 +6,10 @@
   body { background-color: #f8fafc; padding: 24px; color: #0f172a; }
   .panel { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; max-width: 520px; }
   h1 { font-size: 20px; margin-bottom: 12px; color: #0f172a; }
-  .row { display: flex; gap: 8px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
   input { flex-grow: 1; padding: 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 14px; background-color: #ffffff; color: #0f172a; }
+  .chk { flex-grow: 0; }
+  .done { text-decoration: line-through; color: #64748b; }
   button { padding: 8px 14px; border: 1px solid #2563eb; border-radius: 6px; background-color: #2563eb; color: #ffffff; font-size: 14px; }
   button:hover { background-color: #1d4ed8; }
   .item { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
@@ -20,6 +22,10 @@
     <div class="row">
       <input id="todo-input" type="text" aria-label="New task" placeholder="Add a task..." />
       <button id="add-btn">Add</button>
+    </div>
+    <div class="item">
+      <input id="done-sample" class="chk" type="checkbox" checked />
+      <label for="done-sample" class="done">Ship v0.3 DX</label>
     </div>
     <div id="todo-list"></div>
   </div>

@@ -101,6 +101,14 @@ pub enum Direction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextDecoration {
+    #[default]
+    None,
+    Underline,
+    LineThrough,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SizeValue {
     #[default]
     Auto,
@@ -169,6 +177,7 @@ pub struct ComputedStyle {
     pub line_height: Option<Fx>,
     pub text_align: TextAlign,
     pub direction: Direction,
+    pub text_decoration: TextDecoration,
 }
 
 impl Default for ComputedStyle {
@@ -206,6 +215,7 @@ impl Default for ComputedStyle {
             line_height: None,
             text_align: TextAlign::Left,
             direction: Direction::Ltr,
+            text_decoration: TextDecoration::None,
         }
     }
 }
@@ -284,6 +294,10 @@ pub enum Decl {
     PaddingBottom(Fx),
     PaddingLeft(Fx),
     BorderWidth(Edges<Fx>),
+    BorderTopWidth(Fx),
+    BorderRightWidth(Fx),
+    BorderBottomWidth(Fx),
+    BorderLeftWidth(Fx),
     BorderColor(Color),
     BorderStyle(BorderStyle),
     FlexDirection(FlexDirection),
@@ -305,6 +319,7 @@ pub enum Decl {
     LineHeight(Option<Fx>),
     TextAlign(TextAlign),
     Direction(Direction),
+    TextDecoration(TextDecoration),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -864,6 +879,50 @@ fn parse_declaration(
             let e = parse_4_edges(val, Fx::parse_px).ok_or_else(bad_val)?;
             out.push(Decl::BorderWidth(e));
         }
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let (w, st, c) = if val == "none" || val == "0" {
+                (Fx::ZERO, BorderStyle::None, Color::TRANSPARENT)
+            } else {
+                let parts: Vec<&str> = val.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return Err(bad_val());
+                }
+                let w = Fx::parse_px(parts[0]).ok_or_else(bad_val)?;
+                let st = match parts[1] {
+                    "solid" => BorderStyle::Solid,
+                    "none" => BorderStyle::None,
+                    _ => return Err(bad_val()),
+                };
+                let c = Color::parse(parts[2]).ok_or_else(bad_val)?;
+                (w, st, c)
+            };
+            match prop {
+                "border-top" => out.push(Decl::BorderTopWidth(w)),
+                "border-right" => out.push(Decl::BorderRightWidth(w)),
+                "border-bottom" => out.push(Decl::BorderBottomWidth(w)),
+                _ => out.push(Decl::BorderLeftWidth(w)),
+            }
+            out.push(Decl::BorderStyle(st));
+            out.push(Decl::BorderColor(c));
+        }
+        "border-top-width" => {
+            out.push(Decl::BorderTopWidth(Fx::parse_px(val).ok_or_else(bad_val)?));
+        }
+        "border-right-width" => {
+            out.push(Decl::BorderRightWidth(
+                Fx::parse_px(val).ok_or_else(bad_val)?,
+            ));
+        }
+        "border-bottom-width" => {
+            out.push(Decl::BorderBottomWidth(
+                Fx::parse_px(val).ok_or_else(bad_val)?,
+            ));
+        }
+        "border-left-width" => {
+            out.push(Decl::BorderLeftWidth(
+                Fx::parse_px(val).ok_or_else(bad_val)?,
+            ));
+        }
         "border-color" => out.push(Decl::BorderColor(Color::parse(val).ok_or_else(bad_val)?)),
         "border-style" => {
             let st = match val {
@@ -972,6 +1031,15 @@ fn parse_declaration(
                 _ => return Err(bad_val()),
             };
             out.push(Decl::Direction(dir));
+        }
+        "text-decoration" => {
+            let td = match val {
+                "none" => TextDecoration::None,
+                "underline" => TextDecoration::Underline,
+                "line-through" => TextDecoration::LineThrough,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::TextDecoration(td));
         }
         _ => {
             return Err(Diagnostic::new(
@@ -1093,6 +1161,7 @@ fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
         line_height: parent_style.line_height,
         text_align: parent_style.text_align,
         visibility: parent_style.visibility,
+        text_decoration: parent_style.text_decoration,
         ..ComputedStyle::default()
     };
     match tag {
@@ -1102,7 +1171,7 @@ fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
             s.display = Display::Inline;
             s.font_weight = FontWeight::Bold;
         }
-        "button" | "input" | "textarea" => s.display = Display::Inline,
+        "button" | "input" | "textarea" | "label" => s.display = Display::Inline,
         "table" => s.display = Display::Table,
         "tr" => s.display = Display::TableRow,
         "th" | "td" => s.display = Display::TableCell,
@@ -1142,6 +1211,10 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::PaddingBottom(v) => style.padding.bottom = *v,
         Decl::PaddingLeft(v) => style.padding.left = *v,
         Decl::BorderWidth(v) => style.border_width = *v,
+        Decl::BorderTopWidth(v) => style.border_width.top = *v,
+        Decl::BorderRightWidth(v) => style.border_width.right = *v,
+        Decl::BorderBottomWidth(v) => style.border_width.bottom = *v,
+        Decl::BorderLeftWidth(v) => style.border_width.left = *v,
         Decl::BorderColor(v) => style.border_color = *v,
         Decl::BorderStyle(v) => style.border_style = *v,
         Decl::FlexDirection(v) => style.flex_direction = *v,
@@ -1163,6 +1236,7 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::LineHeight(v) => style.line_height = *v,
         Decl::TextAlign(v) => style.text_align = *v,
         Decl::Direction(v) => style.direction = *v,
+        Decl::TextDecoration(v) => style.text_decoration = *v,
     }
 }
 
