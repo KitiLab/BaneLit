@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecialKey {
@@ -151,6 +152,41 @@ pub fn redact_event(ev: &UiEvent) -> UiEvent {
 pub fn save_events_redacted(path: &Path, events: &[UiEvent]) -> io::Result<()> {
     let redacted: Vec<UiEvent> = events.iter().map(redact_event).collect();
     save_events(path, &redacted)
+}
+
+static CRASH_TRACE: Mutex<Option<(PathBuf, Vec<UiEvent>)>> = Mutex::new(None);
+static CRASH_HOOK_INIT: Once = Once::new();
+
+/// Enable redacted crash-trace recording if `BANELIT_CRASH_TRACE` is set.
+pub fn install_crash_trace_hook_from_env() {
+    let Ok(path) = std::env::var("BANELIT_CRASH_TRACE") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = CRASH_TRACE.lock() {
+        *guard = Some((PathBuf::from(path), Vec::new()));
+    }
+    CRASH_HOOK_INIT.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Ok(guard) = CRASH_TRACE.lock()
+                && let Some((ref p, ref events)) = *guard
+            {
+                let _ = save_events_redacted(p, events);
+            }
+            prev(info);
+        }));
+    });
+}
+
+pub fn record_crash_trace_event(ev: &UiEvent) {
+    if let Ok(mut guard) = CRASH_TRACE.lock()
+        && let Some((_, ref mut events)) = *guard
+    {
+        events.push(redact_event(ev));
+    }
 }
 
 #[cfg(test)]

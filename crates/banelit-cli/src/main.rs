@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use banelit_core::css::{InteractionState, cascade, parse_css};
+use banelit_core::css::{InteractionState, cascade, matched_rules, parse_css};
+use banelit_core::dom::NodeKind;
 use banelit_core::fx::Fx;
 use banelit_core::host::NativeHost;
 use banelit_core::html::parse_html;
@@ -42,7 +43,10 @@ fn main() {
         "layout" => cmd_layout(&args[2..]),
         "render" => cmd_render(&args[2..]),
         "run" => cmd_run(&args[2..]),
+        "check" => cmd_check(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
+        "test" => cmd_test(&args[2..]),
+        "replay" => cmd_replay(&args[2..]),
         "bench-rows" => cmd_bench_rows(&args[2..]),
         _ => usage(),
     }
@@ -55,7 +59,12 @@ fn usage() -> ! {
     eprintln!(
         "  banelit run <app.html> [--record <trace>] [--replay <trace>] [--headless] [-o <out.png>]"
     );
+    eprintln!("  banelit check <file.html|dir>...");
     eprintln!("  banelit inspect <file.html>");
+    eprintln!(
+        "  banelit test <file.html> [--click-role R --click-label L] [--type-role R --type-label L --text T] [--expect-role R --expect-label L]"
+    );
+    eprintln!("  banelit replay <file.html> <trace.log>");
     eprintln!("  banelit bench-rows [N]");
     process::exit(2);
 }
@@ -250,17 +259,38 @@ fn cmd_inspect(args: &[String]) {
         process::exit(1);
     });
     let doc = parse_html(path, &src).unwrap_or_else(|d| {
-        eprintln!("{d}");
+        eprint!("{}", d.format_with_source(&src));
         process::exit(1);
     });
     let mut sheets = Vec::new();
     for sb in &doc.styles {
         sheets.push(parse_css(path, &sb.css, sb.start_line).unwrap_or_else(|d| {
-            eprintln!("{d}");
+            eprint!("{}", d.format_with_source(&src));
             process::exit(1);
         }));
     }
-    let styles = cascade(&doc, &sheets, &InteractionState::default());
+    let state = InteractionState::default();
+    let styles = cascade(&doc, &sheets, &state);
+    println!("=== MATCHED RULES ===");
+    for (idx, node) in doc.nodes.iter().enumerate() {
+        if let NodeKind::Element(el) = &node.kind {
+            let mut label = el.tag.clone();
+            if let Some(id) = &el.id {
+                label.push('#');
+                label.push_str(id);
+            }
+            for c in &el.classes {
+                label.push('.');
+                label.push_str(c);
+            }
+            let rules = matched_rules(&doc, banelit_core::dom::NodeId(idx), &sheets, &state);
+            let joined: Vec<String> = rules
+                .into_iter()
+                .map(|(sel, sp)| format!("{sel} ({},{},{})", sp.0, sp.1, sp.2))
+                .collect();
+            println!("  <{label}> => [{}]", joined.join(", "));
+        }
+    }
     println!("=== LAYOUT ===");
     if let Some(root) = layout_document(
         &doc,
@@ -290,6 +320,201 @@ fn print_a11y(n: &banelit_core::a11y::A11yNode, depth: usize) {
 
 fn count_boxes(b: &banelit_layout::LayoutBox) -> usize {
     1 + b.children.iter().map(count_boxes).sum::<usize>()
+}
+
+fn collect_html_files(path: &Path, out: &mut Vec<PathBuf>) {
+    if path.is_file() {
+        out.push(path.to_path_buf());
+    } else if path.is_dir()
+        && let Ok(entries) = fs::read_dir(path)
+    {
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
+        paths.sort();
+        for p in paths {
+            if p.is_dir() {
+                collect_html_files(&p, out);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("html") {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn cmd_check(args: &[String]) {
+    if args.is_empty() {
+        usage();
+    }
+    let mut files = Vec::new();
+    for arg in args {
+        collect_html_files(Path::new(arg), &mut files);
+    }
+    if files.is_empty() {
+        eprintln!("no HTML files found");
+        process::exit(1);
+    }
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for path in &files {
+        let pstr = path.to_string_lossy();
+        let Ok(src) = fs::read_to_string(path) else {
+            eprintln!("FAIL {pstr}: cannot read file");
+            failed += 1;
+            continue;
+        };
+        let doc = match parse_html(&pstr, &src) {
+            Ok(d) => d,
+            Err(diag) => {
+                eprint!("FAIL {pstr}\n{}", diag.format_with_source(&src));
+                failed += 1;
+                continue;
+            }
+        };
+        let mut rule_count = 0usize;
+        let mut css_err = false;
+        for sb in &doc.styles {
+            match parse_css(&pstr, &sb.css, sb.start_line) {
+                Ok(sh) => rule_count += sh.rules.len(),
+                Err(diag) => {
+                    eprint!("FAIL {pstr}\n{}", diag.format_with_source(&src));
+                    css_err = true;
+                    break;
+                }
+            }
+        }
+        if css_err {
+            failed += 1;
+            continue;
+        }
+        println!(
+            "PASS {pstr} (nodes={}, style_rules={}, scripts={})",
+            doc.nodes.len(),
+            rule_count,
+            doc.scripts.len()
+        );
+        passed += 1;
+    }
+    println!("check summary: {passed} passed, {failed} failed");
+    if failed > 0 {
+        process::exit(1);
+    }
+}
+
+fn cmd_test(args: &[String]) {
+    let Some(path) = args.first() else {
+        usage();
+    };
+    let src = fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("error reading {path}: {e}");
+        process::exit(1);
+    });
+    let storage = env::temp_dir().join("banelit_test_storage.tsv");
+    let _ = fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        path,
+        &src,
+        storage,
+        1280,
+        720,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap_or_else(|d| {
+        eprint!("{}", d.format_with_source(&src));
+        process::exit(1);
+    });
+    app.render_if_needed();
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--click-role" => {
+                let role = args.get(i + 1).map(String::as_str).unwrap_or("");
+                let label = if args.get(i + 2).map(String::as_str) == Some("--click-label") {
+                    i += 3;
+                    args.get(i).map(String::as_str).unwrap_or("")
+                } else {
+                    i += 1;
+                    ""
+                };
+                if !app.click_by_role_and_label(role, label) {
+                    eprintln!("FAIL: could not click role={role:?} label={label:?}");
+                    process::exit(1);
+                }
+            }
+            "--type-role" => {
+                let role = args.get(i + 1).map(String::as_str).unwrap_or("");
+                i += 2;
+                let mut label = "";
+                if args.get(i).map(String::as_str) == Some("--type-label") {
+                    label = args.get(i + 1).map(String::as_str).unwrap_or("");
+                    i += 2;
+                }
+                let text = if args.get(i).map(String::as_str) == Some("--text") {
+                    let t = args.get(i + 1).map(String::as_str).unwrap_or("");
+                    i += 1;
+                    t
+                } else {
+                    ""
+                };
+                if !app.type_by_role_and_label(role, label, text) {
+                    eprintln!("FAIL: could not type into role={role:?} label={label:?}");
+                    process::exit(1);
+                }
+            }
+            "--expect-role" => {
+                let role = args.get(i + 1).map(String::as_str).unwrap_or("");
+                let label = if args.get(i + 2).map(String::as_str) == Some("--expect-label") {
+                    i += 3;
+                    args.get(i).map(String::as_str).unwrap_or("")
+                } else {
+                    i += 1;
+                    ""
+                };
+                if app.find_by_role_and_label(role, label).is_none() {
+                    eprintln!("FAIL: expected role={role:?} label={label:?} not found");
+                    process::exit(1);
+                }
+            }
+            _ => usage(),
+        }
+        i += 1;
+    }
+    println!("PASS {path}");
+}
+
+fn cmd_replay(args: &[String]) {
+    if args.len() < 2 {
+        usage();
+    }
+    let path = &args[0];
+    let trace_path = Path::new(&args[1]);
+    let src = fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("error reading {path}: {e}");
+        process::exit(1);
+    });
+    let storage = env::temp_dir().join("banelit_replay_storage.tsv");
+    let _ = fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        path,
+        &src,
+        storage,
+        1280,
+        720,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap_or_else(|d| {
+        eprint!("{}", d.format_with_source(&src));
+        process::exit(1);
+    });
+    let events = load_events(trace_path).unwrap_or_else(|e| {
+        eprintln!("error loading trace {}: {e}", trace_path.display());
+        process::exit(1);
+    });
+    let count = events.len();
+    for ev in events {
+        app.handle_event(ev);
+    }
+    app.render_if_needed();
+    println!("REPLAY PASS {path} ({count} events)");
 }
 
 fn cmd_bench_rows(args: &[String]) {

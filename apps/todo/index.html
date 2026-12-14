@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>BaneLit Todo</title>
+<style>
+  body { background-color: #f8fafc; padding: 24px; color: #0f172a; }
+  .panel { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; max-width: 520px; }
+  h1 { font-size: 20px; margin-bottom: 12px; color: #0f172a; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; }
+  input { flex-grow: 1; padding: 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 14px; background-color: #ffffff; color: #0f172a; }
+  button { padding: 8px 14px; border: 1px solid #2563eb; border-radius: 6px; background-color: #2563eb; color: #ffffff; font-size: 14px; }
+  button:hover { background-color: #1d4ed8; }
+  .item { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+  .item-btn { background-color: #e2e8f0; border: 1px solid #cbd5e1; color: #0f172a; font-size: 12px; padding: 4px 8px; }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <h1>BaneLit Todo</h1>
+    <div class="row">
+      <input id="todo-input" type="text" aria-label="New task" placeholder="Add a task..." />
+      <button id="add-btn">Add</button>
+    </div>
+    <div id="todo-list"></div>
+  </div>
+  <script>
+    var items = ["Ship v0.3 DX", "Write docs"];
+    function renderList() {
+      var list = document.getElementById("todo-list");
+      var html = "";
+      for (var i = 0; i < items.length; i++) {
+        html += '<div class="item"><span>' + items[i] + '</span></div>';
+      }
+      list.innerHTML = html;
+    }
+    var addBtn = document.getElementById("add-btn");
+    addBtn.addEventListener("click", function() {
+      var inp = document.getElementById("todo-input");
+      var v = inp.getAttribute("value") || "";
+      if (v.length > 0) {
+        items.push(v);
+        inp.setAttribute("value", "");
+        renderList();
+      }
+    });
+    renderList();
+  </script>
+</body>
+</html>

@@ -567,6 +567,7 @@ impl BaneLitApp {
     }
 
     pub fn handle_event(&mut self, ev: UiEvent) {
+        crate::events::record_crash_trace_event(&ev);
         self.recorded_events.push(ev.clone());
         match ev {
             UiEvent::SetScaleFactor { raw_fx } => {
@@ -861,6 +862,58 @@ impl BaneLitApp {
             .max()
             .unwrap_or(0);
         (child_bottom.max(virtual_h) - view_h).max(0)
+    }
+
+    pub fn find_by_role_and_label(&self, role: &str, label: &str) -> Option<NodeId> {
+        let tree = banelit_core::a11y::build_a11y_tree(&self.state.doc)?;
+        fn find_rec(n: &banelit_core::a11y::A11yNode, role: &str, label: &str) -> Option<NodeId> {
+            if n.role == role && (label.is_empty() || n.label == label) {
+                return Some(n.node);
+            }
+            for c in &n.children {
+                if let Some(found) = find_rec(c, role, label) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        find_rec(&tree, role, label)
+    }
+
+    pub fn click_by_role_and_label(&mut self, role: &str, label: &str) -> bool {
+        self.render_if_needed();
+        let Some(nid) = self.find_by_role_and_label(role, label) else {
+            return false;
+        };
+        let Some(root) = &self.layout else {
+            return false;
+        };
+        let Some(b) = find_layout_box(root, nid) else {
+            return false;
+        };
+        let cx = ((b.x + b.width.div_int(2))
+            .mul_fx(self.scale_factor)
+            .to_int_round())
+        .max(0);
+        let cy = (((b.y - Fx::from_int(self.scroll_y)) + b.height.div_int(2))
+            .mul_fx(self.scale_factor)
+            .to_int_round())
+        .max(0);
+        self.handle_event(UiEvent::Click { x: cx, y: cy });
+        self.handle_event(UiEvent::MouseUp { x: cx, y: cy });
+        self.render_if_needed();
+        true
+    }
+
+    pub fn type_by_role_and_label(&mut self, role: &str, label: &str, text: &str) -> bool {
+        if !self.click_by_role_and_label(role, label) {
+            return false;
+        }
+        for ch in text.chars() {
+            self.handle_event(UiEvent::KeyChar { ch });
+        }
+        self.render_if_needed();
+        true
     }
 }
 
