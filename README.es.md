@@ -71,10 +71,10 @@ flowchart LR
 | Métrica | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
 | **Tamaño del paquete .app** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **Primer arranque (Ejecución 1)** | **772.47 ms** | 1504.03 ms | 1157.48 ms |
-| **Arranque repetido (Mediana 2–10)** | **343.12 ms** `[281.08..447.43]` | 969.27 ms `[727.83..1214.79]` | 874.51 ms `[680.68..1004.35]` |
-| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..29.0]` | 57.7 MB `[55.2..66.3]` | 96.0 MB `[95.0..97.0]` |
-| **CPU en reposo (5s estable)** | **0.00%** `[0.00..1.60]` | 0.40% `[0.20..1.80]` | 0.10% `[0.00..4.20]` |
+| **Primer arranque (Ejecución 1)** | **319.38 ms** | 1038.24 ms | 844.20 ms |
+| **Arranque repetido (Mediana 2–10)** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
+| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
+| **CPU en reposo (5s estable)** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)

@@ -113,16 +113,16 @@ flowchart LR
 ## 基准测试（Notes 应用，macOS）
 
 - **测试机器**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz，macOS 26.7.3（`x86_64`），`1280x720` `.app` 应用包。
-- **版本**：BaneLit `0.4.0`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
+- **版本**：BaneLit `0.5.0`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
 - **方法**：Release 构建，交替顺序运行 10 次，从外部 `Popen` 计时至首帧笔记列表渲染完成（`NOTES_VISIBLE`），`footprint` 统计所有子进程/辅助进程总和（[bench/REPORT.md](bench/REPORT.md)）。
 
 | 指标 | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
 | **.app 包体积** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **首次启动（第 1 次）** | **772.47 ms** | 1504.03 ms | 1157.48 ms |
-| **重复启动（第 2–10 次中位数）** | **343.12 ms** `[281.08..447.43]` | 969.27 ms `[727.83..1214.79]` | 874.51 ms `[680.68..1004.35]` |
-| **内存占用（全部进程）** | **25.0 MB** `[25.0..29.0]` | 57.7 MB `[55.2..66.3]` | 96.0 MB `[95.0..97.0]` |
-| **空闲 CPU（稳定 5 秒）** | **0.00%** `[0.00..1.60]` | 0.40% `[0.20..1.80]` | 0.10% `[0.00..4.20]` |
+| **首次启动（第 1 次）** | **319.38 ms** | 1038.24 ms | 844.20 ms |
+| **重复启动（第 2–10 次中位数）** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
+| **内存占用（全部进程）** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
+| **空闲 CPU（稳定 5 秒）** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
@@ -131,7 +131,7 @@ flowchart LR
 
 ### 基准测试局限性
 - 仅在一台 Intel Mac 上测量；尚未测试 ARM64 Mac、Linux 和 Windows。
-- `BaneLitNotes.app` 重复冷启动（`343.12 ms`）虽快于 Electron/Tauri，但受限于 macOS `winit` `EventLoop` 与 WindowServer 启动开销，**仍高于 `< 100 ms` 目标**。
+- `BaneLitNotes.app` 重复冷启动（`301.05 ms`）虽快于 Electron/Tauri，但受限于 macOS `winit` `EventLoop` 与 WindowServer 启动开销，**仍高于 `< 100 ms` 目标**。
 - `TauriNotes.app` 未包含 `.icns` 图标。
 - BaneLit 10,000 行虚拟列表滚动测试（`banelit bench-rows 10000`）：`p99 = 2.33 ms`。
 
@@ -142,7 +142,7 @@ flowchart LR
 | 运行时 | 渲染器 | 体积 | 内存 (Notes) | 跨系统像素一致性 | 许可证 |
 |---|---|---:|---:|---|---|
 | **BaneLit** | 自研整数 Rust 光栅化器 | **3.22 MB** | **25.0 MB** | 架构支持（Linux/Win 待验证） | MIT OR Apache-2.0 |
-| **Tauri v2** | 系统 WebView | 4.01 MB | 57.7 MB | 否 | MIT OR Apache-2.0 |
+| **Tauri v2** | 系统 WebView | 4.01 MB | 60.8 MB | 否 | MIT OR Apache-2.0 |
 | **Electron** | 内置 Chromium + Node.js | 248.74 MB | 96.0 MB | 高 | MIT |
 | **Sciter** | 自研 C++ 引擎 | ~5–10 MB | ~20–40 MB | 高 | 商业许可 |
 | **Blitz** | `stylo` + `taffy` + `vello`/`anyrender` | 视后端而定 | 视后端而定 | 视后端而定 | MIT OR Apache-2.0 |
