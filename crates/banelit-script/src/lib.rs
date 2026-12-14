@@ -706,6 +706,47 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_storage_clear",
+                Function::new(ctx.clone(), || {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
+                            return;
+                        }
+                        st.storage.clear();
+                        st.save_storage();
+                    });
+                })?,
+            )?;
+            g.set(
+                "__bl_storage_keys",
+                Function::new(ctx.clone(), || -> Vec<String> {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
+                            return Vec::new();
+                        }
+                        st.storage.keys().cloned().collect()
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_random_bytes",
+                Function::new(ctx.clone(), |len: usize| -> Vec<u8> {
+                    use std::hash::{BuildHasher, Hasher};
+                    let mut out = Vec::with_capacity(len.min(65536));
+                    let mut seed = std::collections::hash_map::RandomState::new()
+                        .build_hasher()
+                        .finish();
+                    while out.len() < len.min(65536) {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        out.extend_from_slice(&seed.to_le_bytes());
+                    }
+                    out.truncate(len.min(65536));
+                    out
+                })?,
+            )?;
+            g.set(
                 "__bl_net_fetch",
                 Function::new(ctx.clone(), |url: String| -> String {
                     with_state(|st| {
@@ -1067,7 +1108,7 @@ fn query_selector(doc: &Document, sel: &str) -> Option<NodeId> {
     doc.find_first_tag(doc.root, sel)
 }
 
-const DOM_SHIM: &str = r#"
+const DOM_SHIM: &str = r##"
 const __bl_cbs = [];
 const __bl_free_cbs = [];
 const __bl_nodes = {};
@@ -1164,8 +1205,24 @@ function __bl_wrap(id) {
     getAttribute(k) { return __bl_get_attr(this._id, String(k)); },
     setAttribute(k, v) { __bl_set_attr(this._id, String(k), String(v)); },
     removeAttribute(k) { __bl_remove_attr(this._id, String(k)); },
-    appendChild(c) { if (c && c._id >= 0) __bl_append(this._id, c._id); return c; },
-    insertBefore(c, r) { if (c && c._id >= 0) __bl_insert_before(this._id, c._id, r ? r._id : -1); return c; },
+    appendChild(c) {
+      if (c && c.nodeType === 11) {
+        for (const ch of c.childNodes.slice()) this.appendChild(ch);
+        c.childNodes.length = 0;
+        return c;
+      }
+      if (c && c._id >= 0) __bl_append(this._id, c._id);
+      return c;
+    },
+    insertBefore(c, r) {
+      if (c && c.nodeType === 11) {
+        for (const ch of c.childNodes.slice()) this.insertBefore(ch, r);
+        c.childNodes.length = 0;
+        return c;
+      }
+      if (c && c._id >= 0) __bl_insert_before(this._id, c._id, r ? r._id : -1);
+      return c;
+    },
     removeChild(c) { if (c && c._id >= 0) __bl_remove(this._id, c._id); return c; },
     contains(other) {
       if (!other || other._id < 0) return false;
@@ -1255,12 +1312,261 @@ const document = {
   querySelector(sel) { return __bl_wrap(__bl_query(String(sel))); },
   createElement(tag) { return __bl_wrap(__bl_create_el(String(tag))); },
   createElementNS(_ns, tag) { return __bl_wrap(__bl_create_el(String(tag))); },
-  createTextNode(txt) { return __bl_wrap(__bl_create_text(String(txt))); }
+  createTextNode(txt) { return __bl_wrap(__bl_create_text(String(txt))); },
+  createDocumentFragment() {
+    return {
+      nodeType: 11,
+      childNodes: [],
+      appendChild(c) { this.childNodes.push(c); return c; },
+      insertBefore(c, r) {
+        const idx = r ? this.childNodes.indexOf(r) : -1;
+        if (idx >= 0) this.childNodes.splice(idx, 0, c);
+        else this.childNodes.push(c);
+        return c;
+      },
+      removeChild(c) {
+        const idx = this.childNodes.indexOf(c);
+        if (idx >= 0) this.childNodes.splice(idx, 1);
+        return c;
+      }
+    };
+  }
 };
 const storage = {
   getItem(k) { return __bl_storage_get(String(k)); },
   setItem(k, v) { __bl_storage_set(String(k), String(v)); },
-  removeItem(k) { __bl_storage_remove(String(k)); }
+  removeItem(k) { __bl_storage_remove(String(k)); },
+  clear() { __bl_storage_clear(); },
+  key(i) { const ks = __bl_storage_keys(); return i >= 0 && i < ks.length ? ks[i] : null; },
+  get length() { return __bl_storage_keys().length; }
+};
+const localStorage = storage;
+const __bl_session_map = new Map();
+const sessionStorage = {
+  getItem(k) { return __bl_session_map.has(String(k)) ? __bl_session_map.get(String(k)) : null; },
+  setItem(k, v) { __bl_session_map.set(String(k), String(v)); },
+  removeItem(k) { __bl_session_map.delete(String(k)); },
+  clear() { __bl_session_map.clear(); },
+  key(i) { const ks = Array.from(__bl_session_map.keys()); return i >= 0 && i < ks.length ? ks[i] : null; },
+  get length() { return __bl_session_map.size; }
+};
+class URLSearchParams {
+  constructor(init) {
+    this._pairs = [];
+    if (typeof init === "string") {
+      const s = init.startsWith("?") ? init.slice(1) : init;
+      if (s) {
+        for (const part of s.split("&")) {
+          const eq = part.indexOf("=");
+          const k = decodeURIComponent((eq >= 0 ? part.slice(0, eq) : part).replace(/\+/g, " "));
+          const v = eq >= 0 ? decodeURIComponent(part.slice(eq + 1).replace(/\+/g, " ")) : "";
+          this._pairs.push([k, v]);
+        }
+      }
+    } else if (init && typeof init === "object") {
+      for (const [k, v] of Object.entries(init)) this._pairs.push([String(k), String(v)]);
+    }
+  }
+  get(k) { const f = this._pairs.find(([pk]) => pk === String(k)); return f ? f[1] : null; }
+  getAll(k) { return this._pairs.filter(([pk]) => pk === String(k)).map(([, v]) => v); }
+  has(k) { return this._pairs.some(([pk]) => pk === String(k)); }
+  append(k, v) { this._pairs.push([String(k), String(v)]); }
+  set(k, v) {
+    const key = String(k);
+    this.delete(key);
+    this._pairs.push([key, String(v)]);
+  }
+  delete(k) { const key = String(k); this._pairs = this._pairs.filter(([pk]) => pk !== key); }
+  entries() { return this._pairs[Symbol.iterator](); }
+  [Symbol.iterator]() { return this._pairs[Symbol.iterator](); }
+  toString() {
+    return this._pairs.map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v)).join("&");
+  }
+}
+class URL {
+  constructor(raw, base) {
+    let s = String(raw);
+    if (base && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+      const b = new URL(base);
+      if (s.startsWith("/")) s = b.origin + s;
+      else if (s.startsWith("?")) s = b.origin + b.pathname + s;
+      else if (s.startsWith("#")) s = b.origin + b.pathname + b.search + s;
+      else {
+        const dir = b.pathname.slice(0, b.pathname.lastIndexOf("/") + 1);
+        s = b.origin + dir + s;
+      }
+    }
+    const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:)\/\/([^\/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/);
+    if (!m) throw new TypeError("Invalid URL: " + raw);
+    this.protocol = m[1].toLowerCase();
+    this.host = m[2];
+    const hp = this.host.split(":");
+    this.hostname = hp[0] || "";
+    this.port = hp[1] || "";
+    this.pathname = m[3] || "/";
+    this.search = m[4] || "";
+    this.hash = m[5] || "";
+    this.origin = this.protocol + "//" + this.host;
+    this.searchParams = new URLSearchParams(this.search);
+  }
+  get href() {
+    const q = this.searchParams.toString();
+    const s = q ? "?" + q : "";
+    return this.origin + this.pathname + s + this.hash;
+  }
+  toString() { return this.href; }
+}
+class TextEncoder {
+  encode(str) {
+    const s = String(str ?? "");
+    const bytes = [];
+    for (let i = 0; i < s.length; i++) {
+      let c = s.charCodeAt(i);
+      if (c < 0x80) bytes.push(c);
+      else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        const c2 = s.charCodeAt(++i);
+        const cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+        bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      } else bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return new Uint8Array(bytes);
+  }
+}
+class TextDecoder {
+  decode(buf) {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf ? buf.buffer || buf : []);
+    let out = "";
+    for (let i = 0; i < b.length; ) {
+      const c = b[i++];
+      if (c < 0x80) out += String.fromCharCode(c);
+      else if ((c & 0xe0) === 0xc0) out += String.fromCharCode(((c & 0x1f) << 6) | (b[i++] & 0x3f));
+      else if ((c & 0xf0) === 0xe0) out += String.fromCharCode(((c & 0x0f) << 12) | ((b[i++] & 0x3f) << 6) | (b[i++] & 0x3f));
+      else {
+        const cp = ((c & 0x07) << 18) | ((b[i++] & 0x3f) << 12) | ((b[i++] & 0x3f) << 6) | (b[i++] & 0x3f);
+        const adj = cp - 0x10000;
+        out += String.fromCharCode(0xd800 + (adj >> 10), 0xdc00 + (adj & 0x3ff));
+      }
+    }
+    return out;
+  }
+}
+const __bl_b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function btoa(str) {
+  const s = String(str);
+  let out = "";
+  for (let i = 0; i < s.length; i += 3) {
+    const a = s.charCodeAt(i) & 0xff;
+    const b = i + 1 < s.length ? s.charCodeAt(i + 1) & 0xff : 0;
+    const c = i + 2 < s.length ? s.charCodeAt(i + 2) & 0xff : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += __bl_b64[(n >> 18) & 63] + __bl_b64[(n >> 12) & 63] +
+      (i + 1 < s.length ? __bl_b64[(n >> 6) & 63] : "=") +
+      (i + 2 < s.length ? __bl_b64[n & 63] : "=");
+  }
+  return out;
+}
+function atob(b64) {
+  const s = String(b64).replace(/[\s=]/g, "");
+  let out = "";
+  for (let i = 0; i < s.length; i += 4) {
+    const c0 = __bl_b64.indexOf(s[i]), c1 = __bl_b64.indexOf(s[i + 1]);
+    const c2 = i + 2 < s.length ? __bl_b64.indexOf(s[i + 2]) : -1;
+    const c3 = i + 3 < s.length ? __bl_b64.indexOf(s[i + 3]) : -1;
+    const n = (c0 << 18) | (c1 << 12) | ((c2 < 0 ? 0 : c2) << 6) | (c3 < 0 ? 0 : c3);
+    out += String.fromCharCode((n >> 16) & 255);
+    if (c2 >= 0) out += String.fromCharCode((n >> 8) & 255);
+    if (c3 >= 0) out += String.fromCharCode(n & 255);
+  }
+  return out;
+}
+class Blob {
+  constructor(parts = [], opts = {}) {
+    const enc = new TextEncoder();
+    const chunks = [];
+    let total = 0;
+    for (const p of parts) {
+      const u = p instanceof Blob ? p._bytes : p instanceof Uint8Array ? p : enc.encode(String(p));
+      chunks.push(u);
+      total += u.length;
+    }
+    this._bytes = new Uint8Array(total);
+    let off = 0;
+    for (const u of chunks) { this._bytes.set(u, off); off += u.length; }
+    this.type = opts && opts.type ? String(opts.type) : "";
+  }
+  get size() { return this._bytes.length; }
+  text() { return Promise.resolve(new TextDecoder().decode(this._bytes)); }
+  arrayBuffer() { return Promise.resolve(this._bytes.buffer.slice(0)); }
+  slice(start = 0, end = this._bytes.length, type = "") {
+    return new Blob([this._bytes.slice(start, end)], { type });
+  }
+}
+const crypto = {
+  getRandomValues(arr) {
+    const rnd = __bl_random_bytes(arr.byteLength || arr.length);
+    const view = new Uint8Array(arr.buffer || arr, arr.byteOffset || 0, arr.byteLength || arr.length);
+    for (let i = 0; i < view.length; i++) view[i] = rnd[i];
+    return arr;
+  },
+  randomUUID() {
+    const b = __bl_random_bytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+  }
+};
+const __bl_win_listeners = {};
+let __bl_loc_url = new URL("banelit://localhost/index.html");
+const location = {
+  get href() { return __bl_loc_url.href; },
+  set href(v) { __bl_loc_url = new URL(String(v), __bl_loc_url.href); },
+  get protocol() { return __bl_loc_url.protocol; },
+  get host() { return __bl_loc_url.host; },
+  get hostname() { return __bl_loc_url.hostname; },
+  get pathname() { return __bl_loc_url.pathname; },
+  get search() { return __bl_loc_url.search; },
+  get hash() { return __bl_loc_url.hash; },
+  set hash(v) {
+    const s = String(v);
+    const next = s.startsWith("#") ? s : (s ? "#" + s : "");
+    if (next !== __bl_loc_url.hash) {
+      __bl_loc_url.hash = next;
+      window.dispatchEvent({ type: "hashchange", target: window });
+    }
+  }
+};
+const history = {
+  state: null,
+  pushState(state, _title, url) {
+    this.state = state;
+    if (url != null) __bl_loc_url = new URL(String(url), __bl_loc_url.href);
+  },
+  replaceState(state, _title, url) {
+    this.state = state;
+    if (url != null) __bl_loc_url = new URL(String(url), __bl_loc_url.href);
+  }
+};
+const window = globalThis;
+window.document = document;
+window.location = location;
+window.history = history;
+window.localStorage = localStorage;
+window.sessionStorage = sessionStorage;
+window.addEventListener = function(ev, fn) {
+  const k = String(ev);
+  if (!__bl_win_listeners[k]) __bl_win_listeners[k] = [];
+  if (!__bl_win_listeners[k].includes(fn)) __bl_win_listeners[k].push(fn);
+};
+window.removeEventListener = function(ev, fn) {
+  const list = __bl_win_listeners[String(ev)];
+  if (list) __bl_win_listeners[String(ev)] = list.filter((f) => f !== fn);
+};
+window.dispatchEvent = function(ev) {
+  const list = __bl_win_listeners[String(ev && ev.type)];
+  if (list) for (const fn of list.slice()) fn.call(window, ev);
+  return true;
 };
 const console = {
   log(...args) { __bl_log(args.map(String).join(" ")); }
@@ -1285,7 +1591,7 @@ const app = {
   setTray(title) { return __bl_app_set_tray(String(title)); },
   openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); }
 };
-"#;
+"##;
 
 #[cfg(test)]
 mod tests {
@@ -1653,6 +1959,58 @@ mod tests {
         js.dispatch_event(inc, "click", &mut state).unwrap();
         let app = state.doc.get_element_by_id("app").unwrap();
         assert_eq!(collect_text(&state.doc, app), "Count: 1+1");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn web_apis_window_location_storage_url_encoding_blob_and_fragment() {
+        let doc = parse_html("w.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_web_apis_test.tsv");
+        let _ = std::fs::remove_file(&tmp);
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.storage = true;
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r##"
+            let hashFired = 0;
+            window.addEventListener("hashchange", () => { hashFired++; });
+            window.location.hash = "#/active";
+            localStorage.setItem("a", "1");
+            const u = new URL("/items?x=1&y=two", "https://app.local/base");
+            const enc = new TextEncoder().encode("hi✓");
+            const dec = new TextDecoder().decode(enc);
+            const b64 = atob(btoa("banelit"));
+            const blob = new Blob(["hello ", "world"], { type: "text/plain" });
+            const frag = document.createDocumentFragment();
+            const s1 = document.createElement("span");
+            s1.textContent = "A";
+            const s2 = document.createElement("span");
+            s2.textContent = "B";
+            frag.appendChild(s1);
+            frag.appendChild(s2);
+            const out = document.getElementById("out");
+            out.appendChild(frag);
+            out.setAttribute("data-res", [
+              hashFired,
+              location.hash,
+              localStorage.getItem("a"),
+              localStorage.length,
+              u.searchParams.get("y"),
+              dec,
+              b64,
+              blob.size,
+              crypto.randomUUID().length,
+              out.childNodes.length
+            ].join("|"));
+            "##,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(
+            state.doc.get_attribute(out, "data-res"),
+            Some("1|#/active|1|1|two|hi✓|banelit|11|36|2")
+        );
         let _ = std::fs::remove_file(&tmp);
     }
 }

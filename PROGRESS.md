@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 7 Complete (UI & CSS Tier 1/2 blockers from docs/porting.md)
+Batch 8 Complete (Web APIs: window/location/hashchange, localStorage/sessionStorage, URL/URLSearchParams, TextEncoder/TextDecoder, atob/btoa, Blob, crypto, DocumentFragment)
 
 ## Done
+- **Batch 8 (Web APIs)**:
+  - `window` global alias, `window.addEventListener`/`removeEventListener`/`dispatchEvent`, `window.location` (`hashchange`), `window.history` (`pushState`/`replaceState`).
+  - `localStorage` (backed by atomic `storage.*` with permission checks) + `sessionStorage`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `Blob`, `crypto.randomUUID`/`getRandomValues`, and `document.createDocumentFragment()`.
 - **Batch 7 (UI & CSS)**:
   - HTML metadata & stylesheets: `<html lang>`, `<meta>`, `<noscript>`, `<form>`, `<i>`, `<small>`, `<hr>`, and local `<link rel="stylesheet" href="...">` confined to app dir.
   - CSS: `font-family`, `cursor`, `flex` shorthand, `em`/`rem` length units, `@media` queries (with viewport resize restyle).
