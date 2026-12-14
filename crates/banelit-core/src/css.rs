@@ -11,10 +11,17 @@ pub enum Display {
     Block,
     Inline,
     Flex,
+    Grid,
     None,
     Table,
     TableRow,
     TableCell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridTrack {
+    Px(Fx),
+    Fr(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -143,6 +150,7 @@ pub struct ComputedStyle {
     pub flex_shrink: Fx,
     pub flex_basis: SizeValue,
     pub gap: Fx,
+    pub grid_template_columns: Vec<GridTrack>,
     pub overflow: Overflow,
     pub visibility: Visibility,
     pub background_color: Color,
@@ -178,6 +186,7 @@ impl Default for ComputedStyle {
             flex_shrink: Fx::ONE,
             flex_basis: SizeValue::Auto,
             gap: Fx::ZERO,
+            grid_template_columns: Vec::new(),
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
             background_color: Color::TRANSPARENT,
@@ -273,6 +282,7 @@ pub enum Decl {
     AlignItems(AlignItems),
     FlexGrow(Fx),
     FlexShrink(Fx),
+    GridTemplateColumns(Vec<GridTrack>),
     FlexBasis(SizeValue),
     Gap(Fx),
     Overflow(Overflow),
@@ -648,6 +658,39 @@ fn parse_compound_selector(
     Ok(comp)
 }
 
+fn parse_single_grid_track(tok: &str) -> Option<GridTrack> {
+    let t = tok.trim();
+    if let Some(fr) = t.strip_suffix("fr") {
+        let n: i32 = fr.trim().parse().ok()?;
+        if n > 0 {
+            return Some(GridTrack::Fr(n));
+        }
+        return None;
+    }
+    Fx::parse_px(t).map(GridTrack::Px)
+}
+
+fn parse_grid_tracks(v: &str) -> Option<Vec<GridTrack>> {
+    let trimmed = v.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix("repeat(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let (count_str, track_str) = inner.split_once(',')?;
+        let count: usize = count_str.trim().parse().ok()?;
+        if count == 0 || count > 64 {
+            return None;
+        }
+        let track = parse_single_grid_track(track_str)?;
+        return Some(vec![track; count]);
+    }
+    let mut out = Vec::new();
+    for tok in trimmed.split_whitespace() {
+        out.push(parse_single_grid_track(tok)?);
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
 fn parse_size(v: &str) -> Option<SizeValue> {
     if v == "auto" {
         return Some(SizeValue::Auto);
@@ -725,6 +768,7 @@ fn parse_declaration(
                 "block" => Display::Block,
                 "inline" => Display::Inline,
                 "flex" => Display::Flex,
+                "grid" => Display::Grid,
                 "none" => Display::None,
                 "table" => Display::Table,
                 "table-row" => Display::TableRow,
@@ -853,6 +897,10 @@ fn parse_declaration(
         )),
         "flex-basis" => out.push(Decl::FlexBasis(parse_size(val).ok_or_else(bad_val)?)),
         "gap" => out.push(Decl::Gap(Fx::parse_px(val).ok_or_else(bad_val)?)),
+        "grid-template-columns" => {
+            let tracks = parse_grid_tracks(val).ok_or_else(bad_val)?;
+            out.push(Decl::GridTemplateColumns(tracks));
+        }
         "overflow" => {
             let o = match val {
                 "visible" => Overflow::Visible,
@@ -1083,6 +1131,7 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::AlignItems(v) => style.align_items = *v,
         Decl::FlexGrow(v) => style.flex_grow = *v,
         Decl::FlexShrink(v) => style.flex_shrink = *v,
+        Decl::GridTemplateColumns(v) => style.grid_template_columns = v.clone(),
         Decl::FlexBasis(v) => style.flex_basis = *v,
         Decl::Gap(v) => style.gap = *v,
         Decl::Overflow(v) => style.overflow = *v,

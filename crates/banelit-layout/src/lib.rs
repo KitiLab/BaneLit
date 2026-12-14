@@ -1,5 +1,5 @@
 use banelit_core::css::{
-    AlignItems, BoxSizing, ComputedStyle, Display, Edges, FlexDirection, FontWeight,
+    AlignItems, BoxSizing, ComputedStyle, Display, Edges, FlexDirection, FontWeight, GridTrack,
     JustifyContent, MarginValue, SizeValue, TextAlign,
 };
 use banelit_core::dom::{Document, NodeId, NodeKind};
@@ -312,6 +312,11 @@ fn layout_node(
                 let (children, ch) =
                     layout_flex(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
                 (BoxKind::Flex, Vec::new(), children, ch)
+            }
+            Display::Grid => {
+                let (children, ch) =
+                    layout_grid(doc, styles, node_id, cx, cy, cw, ch_hint, measurer);
+                (BoxKind::Block, Vec::new(), children, ch)
             }
             Display::Table => {
                 let (children, ch) =
@@ -1107,6 +1112,96 @@ fn layout_table(
     (row_boxes, (cur_y - cy).max(Fx::ZERO))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn layout_grid(
+    doc: &Document,
+    styles: &[ComputedStyle],
+    grid_id: NodeId,
+    cx: Fx,
+    cy: Fx,
+    cw: Fx,
+    avail_h: Option<Fx>,
+    measurer: &dyn TextMeasurer,
+) -> (Vec<LayoutBox>, Fx) {
+    let style = &styles[grid_id.0];
+    let gap = style.gap;
+    let tracks = if style.grid_template_columns.is_empty() {
+        vec![GridTrack::Fr(1)]
+    } else {
+        style.grid_template_columns.clone()
+    };
+    let ncols = tracks.len();
+    let total_gap = if ncols > 1 {
+        gap.mul_int((ncols - 1) as i32)
+    } else {
+        Fx::ZERO
+    };
+    let mut fixed_w = Fx::ZERO;
+    let mut total_fr = 0i32;
+    for t in &tracks {
+        match t {
+            GridTrack::Px(px) => fixed_w += *px,
+            GridTrack::Fr(fr) => total_fr += *fr,
+        }
+    }
+    let rem_w = (cw - total_gap - fixed_w).max(Fx::ZERO);
+    let col_widths: Vec<Fx> = tracks
+        .iter()
+        .map(|t| match t {
+            GridTrack::Px(px) => *px,
+            GridTrack::Fr(fr) => {
+                if total_fr > 0 {
+                    Fx::from_raw(((rem_w.raw() as i64 * *fr as i64) / total_fr as i64) as i32)
+                } else {
+                    Fx::ZERO
+                }
+            }
+        })
+        .collect();
+
+    let children: Vec<NodeId> = doc
+        .node(grid_id)
+        .children
+        .iter()
+        .copied()
+        .filter(|&cid| {
+            matches!(doc.node(cid).kind, NodeKind::Element(_))
+                && styles[cid.0].display != Display::None
+        })
+        .collect();
+
+    let mut boxes = Vec::with_capacity(children.len());
+    let mut cur_y = cy;
+    for (row_idx, row_chunk) in children.chunks(ncols).enumerate() {
+        if row_idx > 0 {
+            cur_y += gap;
+        }
+        let mut cur_x = cx;
+        let mut row_h = Fx::ZERO;
+        for (col_idx, &cid) in row_chunk.iter().enumerate() {
+            let col_w = col_widths[col_idx];
+            if let Some(cb) = layout_node(
+                doc,
+                styles,
+                cid,
+                cur_x,
+                cur_y,
+                col_w,
+                avail_h,
+                Some(col_w),
+                None,
+                measurer,
+            ) {
+                row_h = row_h.max(cb.height);
+                boxes.push(cb);
+            }
+            cur_x += col_w + gap;
+        }
+        cur_y += row_h;
+    }
+    (boxes, (cur_y - cy).max(Fx::ZERO))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1195,5 +1290,30 @@ mod tests {
         assert_eq!(menu.height, Fx::from_int(48));
         assert_eq!(menu.children.len(), 2);
         assert_eq!(menu.children[1].y, Fx::from_int(24));
+    }
+
+    #[test]
+    fn grid_layout_two_columns_with_gap() {
+        let doc = parse_html(
+            "g.html",
+            "<html><head><style>.g { display: grid; width: 410px; grid-template-columns: 100px 1fr; gap: 10px; } .c { height: 20px; }</style></head><body><div class=\"g\"><div class=\"c\">1</div><div class=\"c\">2</div><div class=\"c\">3</div></div></body></html>",
+        )
+        .unwrap();
+        let sheet = parse_css("g.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+        let styles = cascade(&doc, &[sheet], &InteractionState::default());
+        let root = layout_document(
+            &doc,
+            &styles,
+            Fx::from_int(800),
+            Fx::from_int(600),
+            &FixedMeasurer,
+        )
+        .unwrap();
+        let g = &root.children[0];
+        assert_eq!(g.children.len(), 3);
+        assert_eq!(g.children[0].width, Fx::from_int(100));
+        assert_eq!(g.children[1].x, Fx::from_int(110));
+        assert_eq!(g.children[1].width, Fx::from_int(300));
+        assert_eq!(g.children[2].y, Fx::from_int(30));
     }
 }
