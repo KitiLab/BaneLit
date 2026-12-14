@@ -311,11 +311,25 @@ impl Default for ComputedStyle {
 pub struct Specificity(pub u16, pub u16, pub u16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NthExpr {
+    Even,
+    Odd,
+    Index(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PseudoClass {
     Hover,
     Focus,
     Active,
     Disabled,
+    NthChild(NthExpr),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttrSelector {
+    pub name: String,
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -323,6 +337,7 @@ pub struct CompoundSelector {
     pub tag: Option<String>,
     pub id: Option<String>,
     pub classes: Vec<String>,
+    pub attrs: Vec<AttrSelector>,
     pub pseudos: Vec<PseudoClass>,
     pub universal: bool,
 }
@@ -349,7 +364,7 @@ impl ComplexSelector {
             if comp.id.is_some() {
                 a += 1;
             }
-            b += (comp.classes.len() + comp.pseudos.len()) as u16;
+            b += (comp.classes.len() + comp.attrs.len() + comp.pseudos.len()) as u16;
             if comp.tag.is_some() {
                 c += 1;
             }
@@ -834,24 +849,93 @@ fn parse_compound_selector(
                 i = j;
             }
             b':' => {
-                let j = read_ident(i + 1);
-                let pseudo = match &s[i + 1..j] {
-                    "hover" => PseudoClass::Hover,
-                    "focus" => PseudoClass::Focus,
-                    "active" => PseudoClass::Active,
-                    "disabled" => PseudoClass::Disabled,
-                    other => {
+                let mut j = read_ident(i + 1);
+                let name = &s[i + 1..j];
+                let pseudo = if name == "nth-child" && j < bytes.len() && bytes[j] == b'(' {
+                    let Some(rel_end) = s[j + 1..].find(')') else {
                         return Err(Diagnostic::new(
                             file,
                             line,
                             col,
-                            format!("unsupported pseudo-class `:{other}`"),
-                            "use `:hover`, `:focus`, `:active`, or `:disabled`",
+                            format!("unclosed `:nth-child(` in `{s}`"),
+                            "close with `)`",
                         ));
+                    };
+                    let arg = s[j + 1..j + 1 + rel_end].trim();
+                    j = j + 2 + rel_end;
+                    let expr =
+                        match arg {
+                            "even" => NthExpr::Even,
+                            "odd" => NthExpr::Odd,
+                            _ => {
+                                let n = arg.parse::<usize>().ok().filter(|&v| v > 0).ok_or_else(
+                                    || {
+                                        Diagnostic::new(
+                                            file,
+                                            line,
+                                            col,
+                                            format!("unsupported `:nth-child({arg})`"),
+                                            "use `even`, `odd`, or positive integer",
+                                        )
+                                    },
+                                )?;
+                                NthExpr::Index(n)
+                            }
+                        };
+                    PseudoClass::NthChild(expr)
+                } else {
+                    match name {
+                        "hover" => PseudoClass::Hover,
+                        "focus" => PseudoClass::Focus,
+                        "active" => PseudoClass::Active,
+                        "disabled" => PseudoClass::Disabled,
+                        other => {
+                            return Err(Diagnostic::new(
+                                file,
+                                line,
+                                col,
+                                format!("unsupported pseudo-class `:{other}`"),
+                                "use `:hover`, `:focus`, `:active`, `:disabled`, or `:nth-child(...)`",
+                            ));
+                        }
                     }
                 };
                 comp.pseudos.push(pseudo);
                 i = j;
+            }
+            b'[' => {
+                let Some(rel_end) = s[i + 1..].find(']') else {
+                    return Err(Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("unclosed attribute selector `{s}`"),
+                        "close with `]`",
+                    ));
+                };
+                let inner = s[i + 1..i + 1 + rel_end].trim();
+                let (name, value) = if let Some((k, v)) = inner.split_once('=') {
+                    let v = v.trim();
+                    let unquoted = v
+                        .strip_prefix('"')
+                        .and_then(|x| x.strip_suffix('"'))
+                        .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+                        .unwrap_or(v);
+                    (k.trim().to_ascii_lowercase(), Some(unquoted.to_string()))
+                } else {
+                    (inner.to_ascii_lowercase(), None)
+                };
+                if name.is_empty() {
+                    return Err(Diagnostic::new(
+                        file,
+                        line,
+                        col,
+                        format!("empty attribute selector `{s}`"),
+                        "provide attribute name inside `[...]`",
+                    ));
+                }
+                comp.attrs.push(AttrSelector { name, value });
+                i = i + 2 + rel_end;
             }
             _ => {
                 return Err(Diagnostic::new(
@@ -1557,6 +1641,14 @@ fn matches_compound(
                 return false;
             }
         }
+        for attr in &comp.attrs {
+            match (&attr.value, doc.get_attribute(node_id, &attr.name)) {
+                (None, None) => return false,
+                (Some(want), Some(got)) if got != want => return false,
+                (Some(_), None) => return false,
+                _ => {}
+            }
+        }
     }
     for p in &comp.pseudos {
         let ok = match p {
@@ -1564,6 +1656,29 @@ fn matches_compound(
             PseudoClass::Focus => state.focused == Some(node_id),
             PseudoClass::Active => state.active.contains(&node_id),
             PseudoClass::Disabled => doc.get_attribute(node_id, "disabled").is_some(),
+            PseudoClass::NthChild(expr) => {
+                let Some(pid) = doc.node(node_id).parent else {
+                    return false;
+                };
+                let mut pos = 0usize;
+                for &cid in &doc.node(pid).children {
+                    if matches!(doc.node(cid).kind, NodeKind::Element(_)) {
+                        pos += 1;
+                        if cid == node_id {
+                            break;
+                        }
+                    }
+                }
+                if pos == 0 {
+                    false
+                } else {
+                    match expr {
+                        NthExpr::Even => pos.is_multiple_of(2),
+                        NthExpr::Odd => pos % 2 == 1,
+                        NthExpr::Index(n) => pos == *n,
+                    }
+                }
+            }
         };
         if !ok {
             return false;
@@ -1791,13 +1906,23 @@ impl CompoundSelector {
             s.push('.');
             s.push_str(c);
         }
+        for a in &self.attrs {
+            if let Some(v) = &a.value {
+                s.push_str(&format!("[{}=\"{}\"]", a.name, v));
+            } else {
+                s.push_str(&format!("[{}]", a.name));
+            }
+        }
         for p in &self.pseudos {
-            s.push_str(match p {
-                PseudoClass::Hover => ":hover",
-                PseudoClass::Focus => ":focus",
-                PseudoClass::Active => ":active",
-                PseudoClass::Disabled => ":disabled",
-            });
+            match p {
+                PseudoClass::Hover => s.push_str(":hover"),
+                PseudoClass::Focus => s.push_str(":focus"),
+                PseudoClass::Active => s.push_str(":active"),
+                PseudoClass::Disabled => s.push_str(":disabled"),
+                PseudoClass::NthChild(NthExpr::Even) => s.push_str(":nth-child(even)"),
+                PseudoClass::NthChild(NthExpr::Odd) => s.push_str(":nth-child(odd)"),
+                PseudoClass::NthChild(NthExpr::Index(n)) => s.push_str(&format!(":nth-child({n})")),
+            }
         }
         s
     }
@@ -2021,5 +2146,35 @@ mod tests {
         doc.set_inline_style(it, "display", "none");
         let styled = cascade(&doc, &[sheet], &InteractionState::default());
         assert_eq!(styled[it.0].display, Display::None);
+    }
+
+    #[test]
+    fn attr_and_nth_child_selectors() {
+        let doc = parse_html(
+            "s.html",
+            r#"<html><head><style>
+                input[type="text"] { padding: 6px; }
+                li:nth-child(even) { color: red; }
+                li:nth-child(1) { color: blue; }
+            </style></head><body>
+                <input id="inp" type="text">
+                <ul><li id="l1">1</li><li id="l2">2</li></ul>
+            </body></html>"#,
+        )
+        .unwrap();
+        let sheet = parse_css("s.html", &doc.styles[0].css, doc.styles[0].start_line).unwrap();
+        let styles = cascade(&doc, &[sheet], &InteractionState::default());
+        assert_eq!(
+            styles[doc.get_element_by_id("inp").unwrap().0].padding.top,
+            Fx::from_int(6)
+        );
+        assert_eq!(
+            styles[doc.get_element_by_id("l1").unwrap().0].color,
+            Color::rgb(0, 0, 255)
+        );
+        assert_eq!(
+            styles[doc.get_element_by_id("l2").unwrap().0].color,
+            Color::rgb(255, 0, 0)
+        );
     }
 }

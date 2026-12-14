@@ -207,7 +207,11 @@ func buildBundledBytes(appPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	appBytes, err := os.ReadFile(appPath)
+	rawBytes, err := os.ReadFile(appPath)
+	if err != nil {
+		return nil, err
+	}
+	appBytes, err := inlineLocalStylesheets(appPath, rawBytes)
 	if err != nil {
 		return nil, err
 	}

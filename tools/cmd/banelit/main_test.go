@@ -95,3 +95,19 @@ func TestPackageBundlesPerOS(t *testing.T) {
 		t.Fatalf("expected CFBundleIconFile in Info.plist")
 	}
 }
+
+func TestInlineLocalStylesheets(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "app.css"), []byte("body { color: red; }"), 0o644)
+	htmlPath := filepath.Join(dir, "index.html")
+	html := `<html><head><link rel="stylesheet" href="./app.css"></head><body></body></html>`
+	_ = os.WriteFile(htmlPath, []byte(html), 0o644)
+
+	out, err := inlineLocalStylesheets(htmlPath, []byte(html))
+	if err != nil {
+		t.Fatalf("inlineLocalStylesheets failed: %v", err)
+	}
+	if !strings.Contains(string(out), "<style>\nbody { color: red; }\n</style>") {
+		t.Fatalf("expected inlined CSS, got %s", string(out))
+	}
+}

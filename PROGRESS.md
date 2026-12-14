@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 8 Complete (Web APIs: window/location/hashchange, localStorage/sessionStorage, URL/URLSearchParams, TextEncoder/TextDecoder, atob/btoa, Blob, crypto, DocumentFragment)
+Batch 9 Complete (CSS `[attr]` & `:nth-child()`, Tab focus cycling, `type="password"` masking, `<link rel="stylesheet">` bundling)
 
 ## Done
+- **Batch 9 (UI & CSS polish)**:
+  - CSS selectors: `[attr]` / `[attr="val"]` and `:nth-child(even|odd|N)`.
+  - Keyboard & controls: `Tab` / `Shift+Tab` focus cycling across controls, `<input type="password">` masking (`•`), and local `<link rel="stylesheet">` inlining in `banelit build`/`package`.
 - **Batch 8 (Web APIs)**:
   - `window` global alias, `window.addEventListener`/`removeEventListener`/`dispatchEvent`, `window.location` (`hashchange`), `window.history` (`pushState`/`replaceState`).
   - `localStorage` (backed by atomic `storage.*` with permission checks) + `sessionStorage`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `Blob`, `crypto.randomUUID`/`getRandomValues`, and `document.createDocumentFragment()`.
