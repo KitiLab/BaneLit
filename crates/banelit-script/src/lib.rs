@@ -2310,8 +2310,8 @@ mod tests {
         let err = state.doc.get_element_by_id("err").unwrap();
         assert!(collect_text(&state.doc, err).contains("permission denied"));
 
-        // Pump until async fetch completes
-        for _ in 0..40 {
+        // Pump until async fetch completes (up to 3s for slow Windows curl.exe startup)
+        for _ in 0..300 {
             if js.pump_timers(&mut state).unwrap() {
                 let out = state.doc.get_element_by_id("out").unwrap();
                 if collect_text(&state.doc, out) == "true" {
