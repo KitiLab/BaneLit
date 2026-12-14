@@ -69,9 +69,7 @@ fn usage() -> ! {
         "  banelit test <file.html> [--click-role R --click-label L] [--type-role R --type-label L --text T] [--expect-role R --expect-label L]"
     );
     eprintln!("  banelit replay <file.html> <trace.log>");
-    eprintln!(
-        "  banelit update --pubkey <hex32> --version <v> --payload <bin> --sig <hex64> --target <bin>"
-    );
+    eprintln!("  banelit update --version <v> --payload <bin> --sig <hex64> --target <bin>");
     eprintln!("  banelit bench-rows [N]");
     process::exit(2);
 }
@@ -538,7 +536,11 @@ fn decode_hex_fixed<const N: usize>(hex: &str) -> Result<[u8; N], String> {
 }
 
 fn cmd_update(args: &[String]) {
-    let mut pubkey_hex: Option<&str> = None;
+    let Some(pk) = updater::pinned_pubkey() else {
+        eprintln!("UPDATE DISABLED: no release public key pinned at build time");
+        process::exit(1);
+    };
+
     let mut version: Option<&str> = None;
     let mut payload_path: Option<&str> = None;
     let mut sig_hex: Option<&str> = None;
@@ -547,10 +549,6 @@ fn cmd_update(args: &[String]) {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--pubkey" => {
-                i += 1;
-                pubkey_hex = args.get(i).map(String::as_str);
-            }
             "--version" => {
                 i += 1;
                 version = args.get(i).map(String::as_str);
@@ -572,15 +570,11 @@ fn cmd_update(args: &[String]) {
         i += 1;
     }
 
-    let (Some(pk_h), Some(ver), Some(pay_p), Some(sig_h), Some(tgt_p)) =
-        (pubkey_hex, version, payload_path, sig_hex, target_path)
+    let (Some(ver), Some(pay_p), Some(sig_h), Some(tgt_p)) =
+        (version, payload_path, sig_hex, target_path)
     else {
         usage();
     };
-    let pk = decode_hex_fixed::<32>(pk_h).unwrap_or_else(|e| {
-        eprintln!("invalid pubkey: {e}");
-        process::exit(1);
-    });
     let sig = decode_hex_fixed::<64>(sig_h).unwrap_or_else(|e| {
         eprintln!("invalid sig: {e}");
         process::exit(1);
@@ -589,13 +583,25 @@ fn cmd_update(args: &[String]) {
         eprintln!("error reading payload {pay_p}: {e}");
         process::exit(1);
     });
-    match updater::apply_update_with_rollback(&pk, ver, &payload, &sig, Path::new(tgt_p), |bin| {
-        process::Command::new(bin)
-            .arg("--version")
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }) {
+    let allowed_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    match updater::apply_update_with_rollback(
+        &pk,
+        env!("CARGO_PKG_VERSION"),
+        ver,
+        &payload,
+        &sig,
+        Path::new(tgt_p),
+        allowed_dir.as_deref(),
+        |bin| {
+            process::Command::new(bin)
+                .arg("--version")
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        },
+    ) {
         Ok(updater::UpdateOutcome::Updated) => println!("UPDATED {tgt_p} to {ver}"),
         Ok(updater::UpdateOutcome::RolledBack) => {
             eprintln!("ROLLED BACK {tgt_p} (health check failed)");

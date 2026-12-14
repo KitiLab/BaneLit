@@ -1,4 +1,4 @@
-# Security Review (`1.0.0-rc.1`)
+# Security Review (`1.0.0-rc.2`)
 
 ## 1. Parsers (`banelit-core`)
 - **HTML parser (`html.rs`)**:
@@ -12,17 +12,20 @@
   - PNG (`png`) and JPEG (`zune-jpeg`) decoded in pure Rust; SVG subset supports only static geometry (`rect`, `circle`, `line`, `path`) with no external `<image>`/`<use>`/`<script>` references.
 
 ## 2. Script Bridge & Permissions (`banelit-script`, `banelit-core`)
-- QuickJS runs with no ambient OS/filesystem/network access; every external capability is routed through `Box<dyn Host>` and gated by `PermissionPolicy`:
-  - `Permission::Storage`: gates `storage.getItem/setItem/removeItem`.
-  - `Permission::Clipboard`: gates `clipboard.readText/writeText`.
-  - `Permission::Filesystem`: gates `dialog.openFile/saveFile` (default `false` in `standard_app()`).
-  - `Permission::Network` + `allowed_hosts`: `PermissionPolicy::is_host_allowed` rejects non-`http://`/`https://` schemes (`file://`, `javascript:`) and enforces exact host allowlisting (default `false` in `standard_app()`).
-- **Residual limit**: `NativeHost::http_get` shells out to `curl` with `--max-time 10`; future versions may replace with an in-process Rust TLS client.
+- QuickJS runs with no ambient OS/filesystem/network access; every external capability is routed through `Box<dyn Host>` and gated by `ScriptState::permissions` (`PermissionPolicy::standard_app()` denies all permissions by default):
+  - `Permission::Storage`: gates `storage.getItem/setItem/removeItem` (default `false`).
+  - `Permission::Clipboard`: gates `clipboard.readText/writeText` (default `false`).
+  - `Permission::Filesystem`: gates `dialog.openFile/saveFile` (default `false`; macOS/Linux only, returns `"unsupported"` on Windows).
+  - `Permission::Network` + `allowed_hosts`: `PermissionPolicy::is_host_allowed` parses URLs via `url::Url`, rejects userinfo/control chars/non-HTTP(S) schemes, denies when `allowed_hosts` is empty, and checks every HTTP redirect hop (default `false`).
+  - `Permission::Menu`, `Permission::Tray`, `Permission::Windows`: gate `app.setMenu/setTray/openWindow` (default `false`; `NativeHost` returns `"unsupported"`).
+- **Residual limit**: `NativeHost::http_get_checked` shells out to `curl` with `--max-time 10 --proto =http,https --`; future versions may replace with an in-process Rust TLS client.
 
 ## 3. Crash Trace Redaction (`banelit-shell`)
 - `BANELIT_CRASH_TRACE` records `UiEvent`s through `redact_event` / `save_events_redacted`, replacing `KeyChar`, `ImePreedit`, and `ImeCommit` payloads with `*` before writing to disk on panic.
 
 ## 4. Signed Updater (`banelit-cli/src/updater.rs`)
-- Verifies Ed25519 signature (`ed25519-dalek`) over `(version || 0x00 || payload)` **before** touching the target binary on disk.
-- Stages payload to a sibling temp file, backs up existing binary to `.bak`, atomically renames, runs `--version` health check, and automatically rolls back to `.bak` on failure.
-- No production signing keys are committed; tests use ephemeral in-memory keys.
+- Release public key is pinned at build time via `BANELIT_UPDATE_PUBKEY` (updater is disabled if unset; no `--pubkey` CLI override).
+- Verifies Ed25519 signature (`ed25519-dalek`) over `(version || 0x00 || target_name || 0x00 || payload)` **before** touching the target binary on disk.
+- Rejects downgrades/same-version updates (`SemVer`) and path traversal (`..`, symlinks, targets outside the executable directory).
+- Stages payload to a sibling temp file, preserves `+x` executable permissions on Unix, backs up existing binary to `.bak`, atomically renames, runs `--version` health check, and automatically rolls back to `.bak` on failure.
+- No production signing keys are committed; tests use ephemeral in-memory keys (`#[cfg(test)]`).

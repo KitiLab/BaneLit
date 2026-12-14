@@ -15,13 +15,18 @@ fn notes_app_interactive_flow_and_replay() {
     let _ = fs::remove_file(&storage2);
     let _ = fs::remove_file(&trace_path);
 
-    let mut app1 = BaneLitApp::from_html(
+    let storage_perms = banelit_core::permissions::PermissionPolicy {
+        storage: true,
+        ..Default::default()
+    };
+    let mut app1 = BaneLitApp::from_html_with_permissions(
         "index.html",
         &src,
         storage1.clone(),
         1280,
         720,
         Box::new(NativeHost::new(7)),
+        storage_perms,
     )
     .expect("init notes app");
 

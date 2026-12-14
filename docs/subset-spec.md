@@ -46,7 +46,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `el.textContent`, `el.value`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.setAttribute(k, v)`, `el.getAttribute(k)`, `el.appendChild(c)`, `el.removeChild(c)`, `el.addEventListener(type, fn)`
 - `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)
 - `console.log(...)`
-- `net.fetch(url)` (v0.4, permissioned host allowlist, replayable via `Host`)
-- `dialog.openFile(title)`, `dialog.saveFile(title, defaultName)` (v0.4, replayable via `Host`)
-- `clipboard.readText()`, `clipboard.writeText(text)` (v0.4, replayable via `Host`)
-- `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (v0.4, replayable via `Host`)
+- `net.fetch(url)` (v0.4, permissioned host allowlist with per-redirect checks, replayable via `Host`)
+- `dialog.openFile(title)`, `dialog.saveFile(title, defaultName)` (v0.4, macOS/Linux only; returns `"unsupported"` on Windows; replayable via `Host`)
+- `clipboard.readText()`, `clipboard.writeText(text)` (v0.4, permissioned, replayable via `Host`)
+- `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (unsupported; permission-gated and returns `"unsupported"`)

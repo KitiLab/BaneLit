@@ -350,10 +350,11 @@ impl QuickJsEngine {
                 "__bl_net_fetch",
                 Function::new(ctx.clone(), |url: String| -> String {
                     with_state(|st| {
-                        if !st.permissions.is_host_allowed(&url) {
-                            return format!("ERR:permission denied for {url}");
-                        }
-                        match st.host.http_get(&url) {
+                        let perms = st.permissions.clone();
+                        match st
+                            .host
+                            .http_get_checked(&url, &|u| perms.is_host_allowed(u))
+                        {
                             Ok(body) => format!("OK:{body}"),
                             Err(e) => format!("ERR:{e}"),
                         }
@@ -368,7 +369,10 @@ impl QuickJsEngine {
                         {
                             return None;
                         }
-                        st.host.open_file_dialog(&title)
+                        match st.host.open_file_dialog(&title) {
+                            Ok(p) => p,
+                            Err(e) => Some(e),
+                        }
                     })
                 })?,
             )?;
@@ -383,7 +387,10 @@ impl QuickJsEngine {
                             {
                                 return None;
                             }
-                            st.host.save_file_dialog(&title, &def)
+                            match st.host.save_file_dialog(&title, &def) {
+                                Ok(p) => p,
+                                Err(e) => Some(e),
+                            }
                         })
                     },
                 )?,
@@ -414,25 +421,49 @@ impl QuickJsEngine {
             )?;
             g.set(
                 "__bl_app_set_menu",
-                Function::new(ctx.clone(), |csv: String| {
+                Function::new(ctx.clone(), |csv: String| -> String {
                     let items: Vec<String> = csv
                         .split('\n')
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                         .collect();
-                    with_state(|st| st.host.set_menu(&items));
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Menu) != PermissionDecision::Allow {
+                            return "permission denied".to_string();
+                        }
+                        match st.host.set_menu(&items) {
+                            Ok(()) => "ok".to_string(),
+                            Err(e) => e,
+                        }
+                    })
                 })?,
             )?;
             g.set(
                 "__bl_app_set_tray",
-                Function::new(ctx.clone(), |title: String| {
-                    with_state(|st| st.host.set_tray(&title));
+                Function::new(ctx.clone(), |title: String| -> String {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Tray) != PermissionDecision::Allow {
+                            return "permission denied".to_string();
+                        }
+                        match st.host.set_tray(&title) {
+                            Ok(()) => "ok".to_string(),
+                            Err(e) => e,
+                        }
+                    })
                 })?,
             )?;
             g.set(
                 "__bl_app_open_window",
-                Function::new(ctx.clone(), |title: String, html: String| -> u32 {
-                    with_state(|st| st.host.open_window(&title, &html) as u32)
+                Function::new(ctx.clone(), |title: String, html: String| -> String {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Windows) != PermissionDecision::Allow {
+                            return "permission denied".to_string();
+                        }
+                        match st.host.open_window(&title, &html) {
+                            Ok(id) => id.to_string(),
+                            Err(e) => e,
+                        }
+                    })
                 })?,
             )?;
 
@@ -569,8 +600,8 @@ const clipboard = {
   writeText(t) { __bl_clipboard_write(String(t)); }
 };
 const app = {
-  setMenu(items) { __bl_app_set_menu((items || []).map(String).join("\n")); },
-  setTray(title) { __bl_app_set_tray(String(title)); },
+  setMenu(items) { return __bl_app_set_menu((items || []).map(String).join("\n")); },
+  setTray(title) { return __bl_app_set_tray(String(title)); },
   openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); }
 };
 "#;
@@ -592,6 +623,7 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
 
         let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.storage = true;
         let mut js = QuickJsEngine::new().unwrap();
         js.eval(
             r#"
@@ -631,17 +663,20 @@ mod tests {
         let events = vec![
             HostEvent::ReadFile(Err("missing".into())),
             HostEvent::HttpGet(Ok("hello-net".into())),
-            HostEvent::OpenFileDialog(Some("/tmp/picked.txt".into())),
+            HostEvent::OpenFileDialog(Ok(Some("/tmp/picked.txt".into()))),
             HostEvent::ClipboardRead("clip-text".into()),
-            HostEvent::SetMenu(vec!["File".into()]),
-            HostEvent::SetTray("TrayTitle".into()),
-            HostEvent::OpenWindow(7),
+            HostEvent::SetMenu(Err("unsupported".into())),
+            HostEvent::SetTray(Err("unsupported".into())),
+            HostEvent::OpenWindow(Err("unsupported".into())),
         ];
         let mut state = ScriptState::new(doc, Box::new(ReplayHost::new(events)), tmp);
         state.permissions.network = true;
         state.permissions.allowed_hosts = vec!["api.example.com".into()];
         state.permissions.filesystem = true;
         state.permissions.clipboard = true;
+        state.permissions.menu = true;
+        state.permissions.tray = true;
+        state.permissions.windows = true;
 
         let mut js = QuickJsEngine::new().unwrap();
         js.eval(
@@ -650,10 +685,10 @@ mod tests {
             const ok = net.fetch("https://api.example.com/data");
             const file = dialog.openFile("Pick");
             const clip = clipboard.readText();
-            app.setMenu(["File"]);
-            app.setTray("TrayTitle");
+            const m = app.setMenu(["File"]);
+            const t = app.setTray("TrayTitle");
             const wid = app.openWindow("Sub", "<html><body>Sub</body></html>");
-            document.getElementById("out").textContent = [denied.ok, ok.text, file, clip, wid].join("|");
+            document.getElementById("out").textContent = [denied.ok, ok.text, file, clip, m, t, wid].join("|");
             "#,
             &mut state,
         )
@@ -661,7 +696,79 @@ mod tests {
         let out = state.doc.get_element_by_id("out").unwrap();
         assert_eq!(
             collect_text(&state.doc, out),
-            "false|hello-net|/tmp/picked.txt|clip-text|7"
+            "false|hello-net|/tmp/picked.txt|clip-text|unsupported|unsupported|unsupported"
         );
+    }
+
+    #[test]
+    fn net_fetch_blocks_redirect_to_disallowed_host() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let secret_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let secret_port = secret_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = secret_listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nSECRET");
+            }
+        });
+
+        let redir_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redir_port = redir_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = redir_listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{secret_port}/secret\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+
+        let doc = parse_html("r.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_redir_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.network = true;
+        state.permissions.allowed_hosts = vec!["localhost".into()];
+
+        let mut js = QuickJsEngine::new().unwrap();
+        let code = format!(
+            r#"
+            const r = net.fetch("http://localhost:{redir_port}/start");
+            document.getElementById("out").textContent = r.ok ? ("LEAK:" + r.text) : "BLOCKED";
+            "#
+        );
+        js.eval(&code, &mut state).unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(collect_text(&state.doc, out), "BLOCKED");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn app_menu_tray_window_deny_by_default_and_return_unsupported() {
+        let doc = parse_html("u.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_unsupported_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        state.permissions.storage = true;
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const m = app.setMenu(["File"]);
+            const t = app.setTray("Tray");
+            const w = app.openWindow("Sub", "<html></html>");
+            document.getElementById("out").textContent = [m, t, w].join("|");
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(
+            collect_text(&state.doc, out),
+            "permission denied|permission denied|permission denied"
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 }

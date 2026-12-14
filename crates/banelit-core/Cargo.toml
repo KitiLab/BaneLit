@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 banelit-diag = { path = "../banelit-diag" }
+url = "2"

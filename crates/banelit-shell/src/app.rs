@@ -34,7 +34,6 @@ pub struct BaneLitApp {
     pub ime_preedit: String,
     pub ime_cursor_rect: Option<(i32, i32, i32, i32)>,
     pub scale_factor: Fx,
-    pub permissions: banelit_core::permissions::PermissionPolicy,
     pub recorded_events: Vec<UiEvent>,
     active_scrollbar: Option<(NodeId, i32)>,
     first_paint_done: bool,
@@ -64,6 +63,26 @@ impl BaneLitApp {
         height: u32,
         host: Box<dyn Host>,
     ) -> Result<Self> {
+        Self::from_html_with_permissions(
+            file,
+            html,
+            storage_path,
+            width,
+            height,
+            host,
+            banelit_core::permissions::PermissionPolicy::standard_app(),
+        )
+    }
+
+    pub fn from_html_with_permissions(
+        file: &str,
+        html: &str,
+        storage_path: PathBuf,
+        width: u32,
+        height: u32,
+        host: Box<dyn Host>,
+        permissions: banelit_core::permissions::PermissionPolicy,
+    ) -> Result<Self> {
         let bench = std::env::var_os("BANELIT_BENCH_STARTUP").is_some();
         let t_all = std::time::Instant::now();
         let t0 = std::time::Instant::now();
@@ -77,6 +96,7 @@ impl BaneLitApp {
         let scripts = doc.scripts.clone();
         let t1 = std::time::Instant::now();
         let mut state = ScriptState::new(doc, host, storage_path);
+        state.permissions = permissions;
         let mut js = QuickJsEngine::new().map_err(|e| {
             banelit_diag::Diagnostic::new(file, 1, 1, e, "check QuickJS initialization")
         })?;
@@ -108,7 +128,6 @@ impl BaneLitApp {
             ime_preedit: String::new(),
             ime_cursor_rect: None,
             scale_factor: Fx::ONE,
-            permissions: banelit_core::permissions::PermissionPolicy::standard_app(),
             recorded_events: Vec::new(),
             active_scrollbar: None,
             first_paint_done: false,

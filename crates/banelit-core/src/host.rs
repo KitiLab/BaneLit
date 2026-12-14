@@ -12,13 +12,13 @@ pub enum HostEvent {
     ReadFile(std::result::Result<Vec<u8>, String>),
     WriteFileAtomic(std::result::Result<(), String>),
     HttpGet(std::result::Result<String, String>),
-    OpenFileDialog(Option<String>),
-    SaveFileDialog(Option<String>),
+    OpenFileDialog(std::result::Result<Option<String>, String>),
+    SaveFileDialog(std::result::Result<Option<String>, String>),
     ClipboardRead(String),
     ClipboardWrite,
-    SetMenu(Vec<String>),
-    SetTray(String),
-    OpenWindow(u64),
+    SetMenu(std::result::Result<(), String>),
+    SetTray(std::result::Result<(), String>),
+    OpenWindow(std::result::Result<u64, String>),
 }
 
 /// Single host interface for all external inputs (time, randomness, files, net, dialogs, clipboard, menus/tray, windows, logging).
@@ -28,23 +28,33 @@ pub trait Host {
     fn read_file(&mut self, path: &Path) -> io::Result<Vec<u8>>;
     fn write_file_atomic(&mut self, path: &Path, data: &[u8]) -> io::Result<()>;
     fn http_get(&mut self, url: &str) -> std::result::Result<String, String>;
-    fn open_file_dialog(&mut self, title: &str) -> Option<String>;
-    fn save_file_dialog(&mut self, title: &str, default_name: &str) -> Option<String>;
+    fn http_get_checked(
+        &mut self,
+        url: &str,
+        is_allowed: &dyn Fn(&str) -> bool,
+    ) -> std::result::Result<String, String> {
+        if !is_allowed(url) {
+            return Err(format!("permission denied for {url}"));
+        }
+        self.http_get(url)
+    }
+    fn open_file_dialog(&mut self, title: &str) -> std::result::Result<Option<String>, String>;
+    fn save_file_dialog(
+        &mut self,
+        title: &str,
+        default_name: &str,
+    ) -> std::result::Result<Option<String>, String>;
     fn clipboard_read(&mut self) -> String;
     fn clipboard_write(&mut self, text: &str);
-    fn set_menu(&mut self, items: &[String]);
-    fn set_tray(&mut self, title: &str);
-    fn open_window(&mut self, title: &str, html: &str) -> u64;
+    fn set_menu(&mut self, items: &[String]) -> std::result::Result<(), String>;
+    fn set_tray(&mut self, title: &str) -> std::result::Result<(), String>;
+    fn open_window(&mut self, title: &str, html: &str) -> std::result::Result<u64, String>;
     fn log(&mut self, msg: &str);
 }
 
 /// Default OS-backed host.
 pub struct NativeHost {
     rng_state: u64,
-    next_win_id: u64,
-    pub menu_items: Vec<String>,
-    pub tray_title: Option<String>,
-    pub pending_windows: Vec<(u64, String, String)>,
 }
 
 impl NativeHost {
@@ -55,10 +65,6 @@ impl NativeHost {
             } else {
                 seed
             },
-            next_win_id: 1,
-            menu_items: Vec::new(),
-            tray_title: None,
-            pending_windows: Vec::new(),
         }
     }
 }
@@ -107,8 +113,17 @@ impl Host for NativeHost {
     }
 
     fn http_get(&mut self, url: &str) -> std::result::Result<String, String> {
+        validate_curl_url(url)?;
         let out = std::process::Command::new("curl")
-            .args(["-fsSL", "--max-time", "10", url])
+            .args([
+                "-fsS",
+                "--max-time",
+                "10",
+                "--proto",
+                "=http,https",
+                "--",
+                url,
+            ])
             .output()
             .map_err(|e| format!("http_get spawn error: {e}"))?;
         if out.status.success() {
@@ -118,40 +133,90 @@ impl Host for NativeHost {
         }
     }
 
-    fn open_file_dialog(&mut self, title: &str) -> Option<String> {
+    fn http_get_checked(
+        &mut self,
+        url: &str,
+        is_allowed: &dyn Fn(&str) -> bool,
+    ) -> std::result::Result<String, String> {
+        let mut current = url.to_string();
+        for _ in 0..=5 {
+            if !is_allowed(&current) {
+                return Err(format!("permission denied for {current}"));
+            }
+            let parsed = validate_curl_url(&current)?;
+            let out = std::process::Command::new("curl")
+                .args([
+                    "-sS",
+                    "--max-time",
+                    "10",
+                    "--proto",
+                    "=http,https",
+                    "--dump-header",
+                    "-",
+                    "--",
+                    &current,
+                ])
+                .output()
+                .map_err(|e| format!("http_get spawn error: {e}"))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            }
+            let raw = String::from_utf8_lossy(&out.stdout);
+            let (status, location, body) = split_http_response(&raw)?;
+            if (300..400).contains(&status) {
+                let loc = location.ok_or_else(|| format!("redirect {status} missing Location"))?;
+                let next = parsed
+                    .join(&loc)
+                    .map_err(|e| format!("invalid redirect URL: {e}"))?;
+                current = next.to_string();
+                continue;
+            }
+            if status >= 400 {
+                return Err(format!("http status {status}"));
+            }
+            return Ok(body.to_string());
+        }
+        Err("too many redirects".into())
+    }
+
+    fn open_file_dialog(&mut self, title: &str) -> std::result::Result<Option<String>, String> {
         #[cfg(target_os = "macos")]
         {
             let script = format!("POSIX path of (choose file with prompt {:?})", title);
             let out = std::process::Command::new("osascript")
                 .args(["-e", &script])
                 .output()
-                .ok()?;
+                .map_err(|e| format!("osascript error: {e}"))?;
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return if s.is_empty() { None } else { Some(s) };
+                return Ok(if s.is_empty() { None } else { Some(s) });
             }
-            None
+            Ok(None)
         }
         #[cfg(target_os = "linux")]
         {
             let out = std::process::Command::new("zenity")
                 .args(["--file-selection", "--title", title])
                 .output()
-                .ok()?;
+                .map_err(|e| format!("zenity error: {e}"))?;
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return if s.is_empty() { None } else { Some(s) };
+                return Ok(if s.is_empty() { None } else { Some(s) });
             }
-            None
+            Ok(None)
         }
         #[cfg(target_os = "windows")]
         {
             let _ = title;
-            None
+            Err("unsupported".into())
         }
     }
 
-    fn save_file_dialog(&mut self, title: &str, default_name: &str) -> Option<String> {
+    fn save_file_dialog(
+        &mut self,
+        title: &str,
+        default_name: &str,
+    ) -> std::result::Result<Option<String>, String> {
         #[cfg(target_os = "macos")]
         {
             let script = format!(
@@ -161,12 +226,12 @@ impl Host for NativeHost {
             let out = std::process::Command::new("osascript")
                 .args(["-e", &script])
                 .output()
-                .ok()?;
+                .map_err(|e| format!("osascript error: {e}"))?;
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return if s.is_empty() { None } else { Some(s) };
+                return Ok(if s.is_empty() { None } else { Some(s) });
             }
-            None
+            Ok(None)
         }
         #[cfg(target_os = "linux")]
         {
@@ -180,17 +245,17 @@ impl Host for NativeHost {
                     default_name,
                 ])
                 .output()
-                .ok()?;
+                .map_err(|e| format!("zenity error: {e}"))?;
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return if s.is_empty() { None } else { Some(s) };
+                return Ok(if s.is_empty() { None } else { Some(s) });
             }
-            None
+            Ok(None)
         }
         #[cfg(target_os = "windows")]
         {
             let _ = (title, default_name);
-            None
+            Err("unsupported".into())
         }
     }
 
@@ -243,20 +308,16 @@ impl Host for NativeHost {
         }
     }
 
-    fn set_menu(&mut self, items: &[String]) {
-        self.menu_items = items.to_vec();
+    fn set_menu(&mut self, _items: &[String]) -> std::result::Result<(), String> {
+        Err("unsupported".into())
     }
 
-    fn set_tray(&mut self, title: &str) {
-        self.tray_title = Some(title.to_string());
+    fn set_tray(&mut self, _title: &str) -> std::result::Result<(), String> {
+        Err("unsupported".into())
     }
 
-    fn open_window(&mut self, title: &str, html: &str) -> u64 {
-        let id = self.next_win_id;
-        self.next_win_id += 1;
-        self.pending_windows
-            .push((id, title.to_string(), html.to_string()));
-        id
+    fn open_window(&mut self, _title: &str, _html: &str) -> std::result::Result<u64, String> {
+        Err("unsupported".into())
     }
 
     fn log(&mut self, msg: &str) {
@@ -314,13 +375,17 @@ impl<H: Host> Host for RecordingHost<H> {
         res
     }
 
-    fn open_file_dialog(&mut self, title: &str) -> Option<String> {
+    fn open_file_dialog(&mut self, title: &str) -> std::result::Result<Option<String>, String> {
         let res = self.inner.open_file_dialog(title);
         self.events.push(HostEvent::OpenFileDialog(res.clone()));
         res
     }
 
-    fn save_file_dialog(&mut self, title: &str, default_name: &str) -> Option<String> {
+    fn save_file_dialog(
+        &mut self,
+        title: &str,
+        default_name: &str,
+    ) -> std::result::Result<Option<String>, String> {
         let res = self.inner.save_file_dialog(title, default_name);
         self.events.push(HostEvent::SaveFileDialog(res.clone()));
         res
@@ -337,20 +402,22 @@ impl<H: Host> Host for RecordingHost<H> {
         self.events.push(HostEvent::ClipboardWrite);
     }
 
-    fn set_menu(&mut self, items: &[String]) {
-        self.inner.set_menu(items);
-        self.events.push(HostEvent::SetMenu(items.to_vec()));
+    fn set_menu(&mut self, items: &[String]) -> std::result::Result<(), String> {
+        let res = self.inner.set_menu(items);
+        self.events.push(HostEvent::SetMenu(res.clone()));
+        res
     }
 
-    fn set_tray(&mut self, title: &str) {
-        self.inner.set_tray(title);
-        self.events.push(HostEvent::SetTray(title.to_string()));
+    fn set_tray(&mut self, title: &str) -> std::result::Result<(), String> {
+        let res = self.inner.set_tray(title);
+        self.events.push(HostEvent::SetTray(res.clone()));
+        res
     }
 
-    fn open_window(&mut self, title: &str, html: &str) -> u64 {
-        let id = self.inner.open_window(title, html);
-        self.events.push(HostEvent::OpenWindow(id));
-        id
+    fn open_window(&mut self, title: &str, html: &str) -> std::result::Result<u64, String> {
+        let res = self.inner.open_window(title, html);
+        self.events.push(HostEvent::OpenWindow(res.clone()));
+        res
     }
 
     fn log(&mut self, msg: &str) {
@@ -411,17 +478,21 @@ impl Host for ReplayHost {
         }
     }
 
-    fn open_file_dialog(&mut self, _title: &str) -> Option<String> {
+    fn open_file_dialog(&mut self, _title: &str) -> std::result::Result<Option<String>, String> {
         match self.events.pop_front() {
             Some(HostEvent::OpenFileDialog(res)) => res,
-            _ => None,
+            _ => Err("replay eof".to_string()),
         }
     }
 
-    fn save_file_dialog(&mut self, _title: &str, _default_name: &str) -> Option<String> {
+    fn save_file_dialog(
+        &mut self,
+        _title: &str,
+        _default_name: &str,
+    ) -> std::result::Result<Option<String>, String> {
         match self.events.pop_front() {
             Some(HostEvent::SaveFileDialog(res)) => res,
-            _ => None,
+            _ => Err("replay eof".to_string()),
         }
     }
 
@@ -436,23 +507,78 @@ impl Host for ReplayHost {
         let _ = self.events.pop_front();
     }
 
-    fn set_menu(&mut self, _items: &[String]) {
-        let _ = self.events.pop_front();
-    }
-
-    fn set_tray(&mut self, _title: &str) {
-        let _ = self.events.pop_front();
-    }
-
-    fn open_window(&mut self, _title: &str, _html: &str) -> u64 {
+    fn set_menu(&mut self, _items: &[String]) -> std::result::Result<(), String> {
         match self.events.pop_front() {
-            Some(HostEvent::OpenWindow(id)) => id,
-            _ => 0,
+            Some(HostEvent::SetMenu(res)) => res,
+            _ => Err("replay eof".to_string()),
+        }
+    }
+
+    fn set_tray(&mut self, _title: &str) -> std::result::Result<(), String> {
+        match self.events.pop_front() {
+            Some(HostEvent::SetTray(res)) => res,
+            _ => Err("replay eof".to_string()),
+        }
+    }
+
+    fn open_window(&mut self, _title: &str, _html: &str) -> std::result::Result<u64, String> {
+        match self.events.pop_front() {
+            Some(HostEvent::OpenWindow(res)) => res,
+            _ => Err("replay eof".to_string()),
         }
     }
 
     fn log(&mut self, msg: &str) {
         self.logs.push(msg.to_string());
+    }
+}
+
+fn validate_curl_url(url_str: &str) -> std::result::Result<url::Url, String> {
+    if url_str.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err("invalid control/whitespace character in URL".into());
+    }
+    let parsed = url::Url::parse(url_str).map_err(|e| format!("invalid URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("unsupported URL scheme".into());
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.authority().contains('@')
+    {
+        return Err("URL userinfo is not allowed".into());
+    }
+    Ok(parsed)
+}
+
+fn split_http_response(raw: &str) -> std::result::Result<(u16, Option<String>, &str), String> {
+    let mut rest = raw;
+    loop {
+        let (hdrs, body) = if let Some((h, b)) = rest.split_once("\r\n\r\n") {
+            (h, b)
+        } else if let Some((h, b)) = rest.split_once("\n\n") {
+            (h, b)
+        } else {
+            return Err("malformed HTTP response".into());
+        };
+        let status_line = hdrs.lines().next().unwrap_or("");
+        let status: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("invalid HTTP status line: {status_line}"))?;
+        if (100..200).contains(&status) {
+            rest = body;
+            continue;
+        }
+        let location = hdrs.lines().skip(1).find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            if k.trim().eq_ignore_ascii_case("location") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        });
+        return Ok((status, location, body));
     }
 }
 
@@ -464,15 +590,26 @@ mod tests {
     fn recording_and_replay_host_roundtrips_all_external_inputs() {
         let mut rec = RecordingHost::new(NativeHost::new(42));
         let t = rec.now_ms();
-        let w = rec.open_window("Second", "<html><body>Hi</body></html>");
-        rec.set_menu(&["File".into(), "Quit".into()]);
-        rec.set_tray("BaneLit");
-        assert_eq!(w, 1);
+        assert_eq!(
+            rec.open_window("Second", "<html><body>Hi</body></html>"),
+            Err("unsupported".into())
+        );
+        assert_eq!(
+            rec.set_menu(&["File".into(), "Quit".into()]),
+            Err("unsupported".into())
+        );
+        assert_eq!(rec.set_tray("BaneLit"), Err("unsupported".into()));
 
         let mut rep = ReplayHost::new(rec.events);
         assert_eq!(rep.now_ms(), t);
-        assert_eq!(rep.open_window("Second", "<html><body>Hi</body></html>"), 1);
-        rep.set_menu(&["File".into(), "Quit".into()]);
-        rep.set_tray("BaneLit");
+        assert_eq!(
+            rep.open_window("Second", "<html><body>Hi</body></html>"),
+            Err("unsupported".into())
+        );
+        assert_eq!(
+            rep.set_menu(&["File".into(), "Quit".into()]),
+            Err("unsupported".into())
+        );
+        assert_eq!(rep.set_tray("BaneLit"), Err("unsupported".into()));
     }
 }
