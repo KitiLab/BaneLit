@@ -196,32 +196,18 @@ func cmdDev(args []string) error {
 	}
 }
 
-func cmdBuild(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool build <app.html> [-o <out>]")
-	}
-	appPath := args[0]
-	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
-		appPath = filepath.Join(repoRoot(), appPath)
-	}
-	outPath := "app-bin"
-	for i := 1; i < len(args); i++ {
-		if args[i] == "-o" && i+1 < len(args) {
-			outPath = args[i+1]
-			i++
-		}
-	}
+func buildBundledBytes(appPath string) ([]byte, error) {
 	if err := runCmd("cargo", "build", "--release", "-p", "banelit-cli"); err != nil {
-		return err
+		return nil, err
 	}
 	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
 	binBytes, err := os.ReadFile(baseBin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	appBytes, err := os.ReadFile(appPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	type modEntry struct {
@@ -250,40 +236,61 @@ func cmdBuild(args []string) error {
 	})
 	sort.Slice(mods, func(i, j int) bool { return mods[i].name < mods[j].name })
 
-	var out []byte
 	if len(mods) == 0 {
 		var footer [16]byte
 		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
 		copy(footer[8:16], appFooterMagic)
 
-		out = make([]byte, 0, len(binBytes)+len(appBytes)+16)
+		out := make([]byte, 0, len(binBytes)+len(appBytes)+16)
 		out = append(out, binBytes...)
 		out = append(out, appBytes...)
 		out = append(out, footer[:]...)
-	} else {
-		var modsBuf []byte
-		var u32 [4]byte
-		binary.LittleEndian.PutUint32(u32[:], uint32(len(mods)))
+		return out, nil
+	}
+	var modsBuf []byte
+	var u32 [4]byte
+	binary.LittleEndian.PutUint32(u32[:], uint32(len(mods)))
+	modsBuf = append(modsBuf, u32[:]...)
+	for _, m := range mods {
+		nb := []byte(m.name)
+		binary.LittleEndian.PutUint32(u32[:], uint32(len(nb)))
 		modsBuf = append(modsBuf, u32[:]...)
-		for _, m := range mods {
-			nb := []byte(m.name)
-			binary.LittleEndian.PutUint32(u32[:], uint32(len(nb)))
-			modsBuf = append(modsBuf, u32[:]...)
-			modsBuf = append(modsBuf, nb...)
-			binary.LittleEndian.PutUint32(u32[:], uint32(len(m.code)))
-			modsBuf = append(modsBuf, u32[:]...)
-			modsBuf = append(modsBuf, m.code...)
-		}
-		var footer [24]byte
-		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
-		binary.LittleEndian.PutUint64(footer[8:16], uint64(len(modsBuf)))
-		copy(footer[16:24], pkgFooterMagic)
+		modsBuf = append(modsBuf, nb...)
+		binary.LittleEndian.PutUint32(u32[:], uint32(len(m.code)))
+		modsBuf = append(modsBuf, u32[:]...)
+		modsBuf = append(modsBuf, m.code...)
+	}
+	var footer [24]byte
+	binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
+	binary.LittleEndian.PutUint64(footer[8:16], uint64(len(modsBuf)))
+	copy(footer[16:24], pkgFooterMagic)
 
-		out = make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+24)
-		out = append(out, binBytes...)
-		out = append(out, appBytes...)
-		out = append(out, modsBuf...)
-		out = append(out, footer[:]...)
+	out := make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+24)
+	out = append(out, binBytes...)
+	out = append(out, appBytes...)
+	out = append(out, modsBuf...)
+	out = append(out, footer[:]...)
+	return out, nil
+}
+
+func cmdBuild(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: banelit-tool build <app.html> [-o <out>]")
+	}
+	appPath := args[0]
+	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
+		appPath = filepath.Join(repoRoot(), appPath)
+	}
+	outPath := "app-bin"
+	for i := 1; i < len(args); i++ {
+		if args[i] == "-o" && i+1 < len(args) {
+			outPath = args[i+1]
+			i++
+		}
+	}
+	out, err := buildBundledBytes(appPath)
+	if err != nil {
+		return err
 	}
 	if err := os.WriteFile(outPath, out, 0o755); err != nil {
 		return err
@@ -322,22 +329,10 @@ func cmdPackage(args []string) error {
 			}
 		}
 	}
-	if err := runCmd("cargo", "build", "--release", "-p", "banelit-cli"); err != nil {
-		return err
-	}
-	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
-	binBytes, err := os.ReadFile(baseBin)
+	bundled, err := buildBundledBytes(appPath)
 	if err != nil {
 		return err
 	}
-	appBytes, err := os.ReadFile(appPath)
-	if err != nil {
-		return err
-	}
-	var footer [16]byte
-	binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
-	copy(footer[8:16], appFooterMagic)
-	bundled := append(append(binBytes, appBytes...), footer[:]...)
 	outPath, err := packageBundle(targetOS, name, bundled, outDir)
 	if err != nil {
 		return err
