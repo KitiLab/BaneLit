@@ -10,6 +10,10 @@ static PRIMARY_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter.t
 static MONO_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 #[cfg(feature = "cjk")]
 static CJK_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf");
+#[cfg(feature = "cjk")]
+static CJK_SC_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSC-Regular.ttf");
+#[cfg(feature = "cjk")]
+static CJK_KR_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansKR-Regular.ttf");
 
 /// Rasterized glyph bitmap with 8-bit grayscale coverage (0..255).
 #[derive(Debug, Clone)]
@@ -77,7 +81,11 @@ impl EmbeddedFont {
             FontEntry::from_bytes(MONO_FONT_BYTES),
         ];
         #[cfg(feature = "cjk")]
-        faces.push(FontEntry::from_bytes(CJK_FONT_BYTES));
+        {
+            faces.push(FontEntry::from_bytes(CJK_FONT_BYTES));
+            faces.push(FontEntry::from_bytes(CJK_SC_FONT_BYTES));
+            faces.push(FontEntry::from_bytes(CJK_KR_FONT_BYTES));
+        }
         Self {
             faces,
             cache: BTreeMap::new(),
@@ -89,6 +97,10 @@ impl EmbeddedFont {
         let asc = primary.face.ascender() as i64;
         let scaled = (asc * font_size.raw() as i64) / primary.units_per_em;
         Fx::from_raw(scaled as i32).to_int_round()
+    }
+
+    pub fn has_glyph(&self, ch: char) -> bool {
+        self.faces.iter().any(|e| e.face.glyph_index(ch).is_some())
     }
 
     fn resolve_font_for_char(&self, ch: char) -> usize {

@@ -166,7 +166,7 @@ flowchart LR
 
 ## Status & Roadmap (`1.0.0-rc.1`)
 
-- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (including `--features cjk`), `go test`, and `cargo-fuzz`.
+- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (`--features cjk` covers subsetted Japanese `MPLUS1p`, Simplified Chinese `NotoSansSC` GB2312, and Korean `NotoSansKR` KS X 1001; rare/Traditional characters and live OS IME composition are not fully supported/verified), `go test`, and `cargo-fuzz`.
 - Pending human verification ([docs/human-checks.md](docs/human-checks.md)): VoiceOver / Narrator / Orca screen-reader walk-throughs, real OS IME composition, live Windows/Linux windows, code-signing certs, and outside developer feedback.
 - Post-1.0 goals: reduce macOS GUI cold start from `~301 ms` toward `< 100 ms`.
 

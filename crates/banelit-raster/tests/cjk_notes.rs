@@ -4,7 +4,43 @@ use std::fs;
 use std::path::Path;
 
 use banelit_core::fx::Fx;
-use banelit_raster::render_html_scaled;
+use banelit_core::html::parse_html;
+use banelit_raster::{EmbeddedFont, render_html_scaled};
+
+#[test]
+fn cjk_sample_text_has_no_missing_glyphs() {
+    let font = EmbeddedFont::new();
+    let samples = [
+        "中文测试笔记：这是一段用于验证跨平台字节级确定性渲染与自动换行的中文文本内容。在此输入笔记，已保存，未保存，已加载。",
+        "日本語ノート：ひらがな・カタカナ・漢字が同じピクセルで描画されます。メモを入力。",
+        "한국어 노트: 안녕하세요, 반갑습니다. 메모 입력.",
+    ];
+    for s in samples {
+        for ch in s.chars().filter(|c| !c.is_whitespace()) {
+            assert!(
+                font.has_glyph(ch),
+                "missing glyph for CJK char {ch:?} (U+{:04X})",
+                ch as u32
+            );
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let html_path = root.join("apps/notes-cjk/index.html");
+    let src = fs::read_to_string(&html_path).expect("read cjk notes html");
+    let doc = parse_html("notes-cjk.html", &src).expect("parse cjk notes html");
+    for node in &doc.nodes {
+        if let banelit_core::dom::NodeKind::Text(t) = &node.kind {
+            for ch in t.chars().filter(|c| !c.is_whitespace()) {
+                assert!(
+                    font.has_glyph(ch),
+                    "missing glyph in notes-cjk HTML for {ch:?} (U+{:04X})",
+                    ch as u32
+                );
+            }
+        }
+    }
+}
 
 #[test]
 fn cjk_notes_app_renders_byte_identically() {

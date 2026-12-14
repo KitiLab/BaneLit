@@ -1,32 +1,58 @@
 <!DOCTYPE html>
 <html>
 <head>
+<title>BaneLit Notes CJK</title>
 <style>
-  body { background-color: #f1f5f9; padding: 16px; color: #0f172a; }
-  .header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .title { font-size: 20px; color: #0f172a; }
-  .card { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
-  .note-title { font-size: 16px; color: #1e293b; margin-bottom: 4px; }
-  .note-body { font-size: 14px; color: #475569; }
+  html { min-height: 100%; background-color: #f1f5f9; }
+  body { box-sizing: border-box; min-height: 100%; background-color: #f1f5f9; padding: 14px; color: #0f172a; }
+  .header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .title { font-size: 18px; color: #0f172a; }
+  .card { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+  .note-title { font-size: 14px; color: #1e293b; margin-bottom: 3px; }
+  .note-body { font-size: 13px; color: #475569; }
+  .editor { display: block; box-sizing: border-box; width: 100%; height: 64px; padding: 6px; margin-bottom: 8px; background-color: #ffffff; color: #0f172a; border: 1px solid #94a3b8; border-radius: 6px; font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 10px; }
+  .btn { padding: 6px 12px; background-color: #2563eb; color: #ffffff; border-radius: 6px; font-size: 13px; }
+  .status { font-size: 12px; color: #475569; }
 </style>
 </head>
 <body>
   <div class="header">
-    <svg width="28" height="28" viewBox="0 0 28 28">
+    <svg width="24" height="24" viewBox="0 0 28 28">
       <rect x="2" y="2" width="24" height="24" fill="#2563eb" />
       <circle cx="14" cy="14" r="6" fill="#ffffff" />
       <line x1="6" y1="22" x2="22" y2="22" stroke="#93c5fd" stroke-width="2" />
     </svg>
-    <div class="title">BaneLit 笔记 / メモ</div>
-    <img width="24" height="24" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAF0lEQVR4nGP4z8AAQv9hNAMyB0wTVAEALFAf4bytevoAAAAASUVORK5CYII=" />
+    <div class="title">BaneLit 笔记 / メモ / 메모</div>
+    <img width="20" height="20" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAF0lEQVR4nGP4z8AAQv9hNAMyB0wTVAEALFAf4bytevoAAAAASUVORK5CYII=" />
   </div>
   <div class="card">
     <div class="note-title">中文测试笔记</div>
     <div class="note-body">这是一段用于验证跨平台字节级确定性渲染与自动换行的中文文本内容。</div>
   </div>
   <div class="card">
-    <div class="note-title">日本語ノート</div>
-    <div class="note-body">ひらがな・カタカナ・漢字が同じピクセルで描画されます。</div>
+    <div class="note-title">日本語ノート / 한국어 노트</div>
+    <div class="note-body">ひらがな・カタカナ・漢字。안녕하세요, 반갑습니다.</div>
   </div>
+  <div class="card">
+    <textarea id="note-editor" class="editor" value="在此输入笔记 / メモを入力 / 메모 입력"></textarea>
+    <div class="actions">
+      <button id="save-btn" class="btn">保存 / Save</button>
+      <span id="save-status" class="status">未保存</span>
+    </div>
+  </div>
+<script>
+const editor = document.getElementById("note-editor");
+const statusEl = document.getElementById("save-status");
+const saved = storage.getItem("cjk_note");
+if (saved !== null && saved !== undefined && saved !== "") {
+  editor.value = saved;
+  statusEl.textContent = "已加载";
+}
+document.getElementById("save-btn").addEventListener("click", () => {
+  storage.setItem("cjk_note", editor.value);
+  statusEl.textContent = "已保存";
+});
+</script>
 </body>
 </html>

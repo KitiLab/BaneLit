@@ -21,13 +21,18 @@ fn main() {
             let storage_path = env::current_exe()
                 .unwrap_or_else(|_| PathBuf::from("app"))
                 .with_extension("storage.tsv");
-            let app = BaneLitApp::from_html(
+            let perms = banelit_core::permissions::PermissionPolicy {
+                storage: true,
+                ..Default::default()
+            };
+            let app = BaneLitApp::from_html_with_permissions(
                 "embedded.html",
                 &html,
                 storage_path,
                 1280,
                 720,
                 Box::new(NativeHost::default()),
+                perms,
             )
             .unwrap_or_else(|d| {
                 eprintln!("{d}");
