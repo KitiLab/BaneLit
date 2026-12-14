@@ -574,7 +574,19 @@ impl BaneLitApp {
                 .get_attribute(nid, "placeholder")
                 .unwrap_or("");
             let is_placeholder = val.is_empty() && !ph.is_empty();
-            let display_str = if is_placeholder { ph } else { val.as_str() };
+            let is_password = self.state.doc.get_attribute(nid, "type") == Some("password");
+            let masked = if !is_placeholder && is_password {
+                "•".repeat(val.chars().count())
+            } else {
+                String::new()
+            };
+            let display_str = if is_placeholder {
+                ph
+            } else if is_password {
+                masked.as_str()
+            } else {
+                val.as_str()
+            };
             let st = &self.styles[nid.0];
             let scale = self.scale_factor;
             let fs = st.font_size.mul_fx(scale);
@@ -1144,6 +1156,30 @@ impl BaneLitApp {
                         return;
                     }
                 }
+                if key == SpecialKey::Tab {
+                    let focusables = self.collect_focusables();
+                    if !focusables.is_empty() {
+                        let next_id = match self
+                            .interaction
+                            .focused
+                            .and_then(|cur| focusables.iter().position(|&id| id == cur))
+                        {
+                            Some(idx) if shift => {
+                                focusables[(idx + focusables.len() - 1) % focusables.len()]
+                            }
+                            Some(idx) => focusables[(idx + 1) % focusables.len()],
+                            None if shift => focusables[focusables.len() - 1],
+                            None => focusables[0],
+                        };
+                        let old = self.interaction.focused.replace(next_id);
+                        if let Some(o) = old {
+                            self.state.doc.mark_dirty(o, DirtyFlags::ALL);
+                        }
+                        self.state.doc.mark_dirty(next_id, DirtyFlags::ALL);
+                        self.dirty_paint = true;
+                    }
+                    return;
+                }
                 if let Some(fid) = self.interaction.focused {
                     let is_editable = matches!(
                         &self.state.doc.node(fid).kind,
@@ -1203,7 +1239,10 @@ impl BaneLitApp {
                             }
                             SpecialKey::Undo => changed = ed.undo(),
                             SpecialKey::Redo => changed = ed.redo(),
-                            SpecialKey::Escape | SpecialKey::Up | SpecialKey::Down => {}
+                            SpecialKey::Escape
+                            | SpecialKey::Up
+                            | SpecialKey::Down
+                            | SpecialKey::Tab => {}
                         }
                         if changed {
                             let new_val = ed.text.clone();
@@ -1436,6 +1475,34 @@ impl BaneLitApp {
         }
         self.render_if_needed();
         true
+    }
+
+    fn collect_focusables(&self) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        self.walk_focusables(self.state.doc.root, &mut out);
+        out
+    }
+
+    fn walk_focusables(&self, nid: NodeId, out: &mut Vec<NodeId>) {
+        if self
+            .styles
+            .get(nid.0)
+            .is_some_and(|s| s.display == banelit_core::css::Display::None)
+        {
+            return;
+        }
+        if let NodeKind::Element(el) = &self.state.doc.node(nid).kind {
+            let is_ctrl = matches!(
+                el.tag.as_str(),
+                "input" | "textarea" | "button" | "select" | "a"
+            ) || el.attrs.contains_key("tabindex");
+            if is_ctrl && !el.attrs.contains_key("disabled") {
+                out.push(nid);
+            }
+        }
+        for &c in &self.state.doc.node(nid).children {
+            self.walk_focusables(c, out);
+        }
     }
 }
 

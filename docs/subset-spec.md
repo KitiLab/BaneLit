@@ -9,7 +9,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Block/Container: `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<form>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`, `<hr>`.
 - Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<i>`, `<small>`, `<code>`, `<br>`.
 - Media & Vector (v0.2): `<img>` (`src`, `alt`, `width`, `height` — PNG/JPEG), `<svg>` (`viewBox`, `width`, `height`), `<rect>` (`x`, `y`, `width`, `height`, `rx`, `fill`, `stroke`, `stroke-width`), `<circle>` (`cx`, `cy`, `r`, `fill`, `stroke`, `stroke-width`), `<line>` (`x1`, `y1`, `x2`, `y2`, `stroke`, `stroke-width`), `<path>` (`d` with `M/L/H/V/Q/C/Z`, `fill`, `stroke`, `stroke-width`).
-- Interactive/Controls: `<button>`, `<input>` (`type="text"` | `type="checkbox"` | `type="radio"`), `<textarea>`, `<select>`, `<option>`, `<dialog>`, `<label>`.
+- Interactive/Controls: `<button>`, `<input>` (`type="text"` | `"password"` | `"number"` | `"email"` | `"search"` | `"url"` | `"checkbox"` | `"radio"` | `"submit"`), `<textarea>`, `<select>`, `<option>`, `<dialog>`, `<label>`.
 - Data/M5: `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<menu>`, `<menuitem>`.
 - Attributes: `id`, `class`, `style` (disallowed in static HTML; mutable via JS `el.style.*`), `lang`, `charset`, `content`, `http-equiv`, `rel`, `sizes`, `media`, `crossorigin`, `integrity`, `type`, `name`, `value`, `placeholder`, `disabled`, `checked`, `selected`, `for`, `open`, `dir`, `role`, `aria-label`, `title`, `tabindex`, `autocomplete`, `autofocus`, `href`, `src`, `alt`, `width`, `height`, `viewBox`, `x`, `y`, `rx`, `cx`, `cy`, `r`, `x1`, `y1`, `x2`, `y2`, `d`, `fill`, `stroke`, `stroke-width`, `data-*`.
 - Entities: `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`.
@@ -21,7 +21,8 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Class: `.name`
 - ID: `#name`
 - Descendant: `A B`, Child: `A > B`
-- Pseudo-classes: `:hover`, `:focus`, `:active`, `:disabled`
+- Pseudo-classes: `:hover`, `:focus`, `:active`, `:disabled`, `:nth-child(even|odd|N)`
+- Attribute selectors: `[attr]`, `[attr="val"]`
 - Grouping: `A, B`
 
 ### Cascade & Specificity
@@ -48,7 +49,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `document.createElementNS(ns, tag)`, `document.createTextNode(text)`, `document.createDocumentFragment()`
 - `window` global alias, `window.addEventListener`/`removeEventListener`, `window.location` (`href`, `hash`, `pathname`, `search`) with `hashchange` event, `window.history` (`pushState`, `replaceState`)
 - Web APIs: `localStorage`, `sessionStorage`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `Blob`
-- ES modules: `<script type="module">` (inline or `src`), `<script type="importmap">`, relative disk imports, extensionless `.js`/`.jsx`/`.mjs` resolution, zero-Node `.jsx` transpilation (`h` / `React.createElement` + fragments + spreads), and module-graph-only bundling in `banelit build`/`package`
+- ES modules: `<script type="module">` (inline or `src`), `<script type="importmap">`, relative disk imports, extensionless `.js`/`.jsx`/`.mjs` resolution, zero-Node `.jsx` transpilation (`h` / `React.createElement` + fragments + spreads), and module-graph-only + local `<link rel="stylesheet">` bundling in `banelit build`/`package`
 - Frameworks: Preact (`preact`, `preact/hooks`) and React-compatible apps via `preact/compat` (`importmap` mapping `react` / `react-dom`)
 - `fetch(url)` (async `Promise`-based, non-blocking, host-allowlisted with per-redirect checks)
 - `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `requestAnimationFrame`, `cancelAnimationFrame`

@@ -297,6 +297,10 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
                         key: SpecialKey::End,
                         shift,
                     }),
+                    Key::Named(NamedKey::Tab) => Some(UiEvent::KeySpecial {
+                        key: SpecialKey::Tab,
+                        shift,
+                    }),
                     Key::Character(s) if cmd => match s.as_str() {
                         "c" | "C" => Some(UiEvent::KeySpecial {
                             key: SpecialKey::Copy,

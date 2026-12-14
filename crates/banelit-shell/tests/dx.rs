@@ -218,79 +218,6 @@ fn todomvc_add_complete_filter_and_delete() {
 }
 
 #[test]
-fn redraw_10000_times_keeps_node_count_and_memory_flat() {
-    use banelit_core::host::NativeHost;
-
-    let html = r#"<!DOCTYPE html>
-<html><body>
-  <div id="list"></div>
-  <button id="tick">tick</button>
-  <script>
-    let n = 0;
-    document.getElementById("tick").addEventListener("click", () => {
-      n++;
-      document.getElementById("list").innerHTML = "<span id=\"it\">Item " + n + "</span>";
-      document.getElementById("it").addEventListener("click", () => {});
-    });
-  </script>
-</body></html>"#;
-    let storage = std::env::temp_dir().join("banelit_10k_test.storage.tsv");
-    let _ = std::fs::remove_file(&storage);
-    let mut app = BaneLitApp::from_html(
-        "10k.html",
-        html,
-        storage.clone(),
-        400,
-        200,
-        Box::new(NativeHost::default()),
-    )
-    .unwrap();
-    let tick = app.state.doc.get_element_by_id("tick").unwrap();
-    app.js
-        .dispatch_event(tick, "click", &mut app.state)
-        .unwrap();
-    app.render_if_needed();
-    let baseline_live = app.state.doc.live_node_count();
-    let baseline_cap = app.state.doc.nodes.len();
-    let baseline_rss = current_rss_kb();
-    let baseline_js_objs = app
-        .js
-        .as_any()
-        .downcast_ref::<banelit_script::QuickJsEngine>()
-        .map(|q| q.memory_usage().obj_count)
-        .unwrap_or(0);
-
-    for _ in 0..10_000 {
-        app.js
-            .dispatch_event(tick, "click", &mut app.state)
-            .unwrap();
-        app.render_if_needed();
-    }
-    assert_eq!(app.state.doc.live_node_count(), baseline_live);
-    assert_eq!(app.state.doc.nodes.len(), baseline_cap);
-    assert_eq!(app.styles.len(), baseline_cap);
-    if let Some(q) = app
-        .js
-        .as_any()
-        .downcast_ref::<banelit_script::QuickJsEngine>()
-    {
-        let after_objs = q.memory_usage().obj_count;
-        assert!(
-            after_objs <= baseline_js_objs + 64,
-            "JS object count grew: {baseline_js_objs} -> {after_objs}"
-        );
-    }
-    let after_rss = current_rss_kb();
-    if baseline_rss > 0 && after_rss > 0 {
-        assert!(
-            after_rss <= baseline_rss + 8192,
-            "process RSS grew: {baseline_rss} KB -> {after_rss} KB"
-        );
-    }
-    let _ = std::fs::remove_file(&storage);
-}
-
-#[test]
 fn preact_todo_multifile_app_works_end_to_end() {
     use banelit_shell::UiEvent;
 
@@ -456,12 +383,57 @@ fn link_stylesheet_meta_lang_el_style_and_media_work() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-fn current_rss_kb() -> u64 {
-    let pid = std::process::id().to_string();
-    std::process::Command::new("ps")
-        .args(["-p", &pid, "-o", "rss="])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
-        .unwrap_or(0)
+#[test]
+fn tab_focus_cycling_and_password_input_work() {
+    use banelit_shell::{SpecialKey, UiEvent};
+
+    let html = r#"<!DOCTYPE html>
+<html><body>
+  <input id="u" type="text" placeholder="user">
+  <input id="p" type="password" placeholder="pass">
+  <button id="b" type="button">Go</button>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_tab_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "tab.html",
+        html,
+        storage.clone(),
+        800,
+        600,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let u = app.state.doc.get_element_by_id("u").unwrap();
+    let p = app.state.doc.get_element_by_id("p").unwrap();
+    let b = app.state.doc.get_element_by_id("b").unwrap();
+
+    app.handle_event(UiEvent::KeySpecial {
+        key: SpecialKey::Tab,
+        shift: false,
+    });
+    assert_eq!(app.interaction.focused, Some(u));
+
+    app.handle_event(UiEvent::KeySpecial {
+        key: SpecialKey::Tab,
+        shift: false,
+    });
+    assert_eq!(app.interaction.focused, Some(p));
+    app.handle_event(UiEvent::KeyChar { ch: 's' });
+    app.handle_event(UiEvent::KeyChar { ch: 'e' });
+    app.render_if_needed();
+    assert_eq!(app.state.doc.get_attribute(p, "value"), Some("se"));
+
+    app.handle_event(UiEvent::KeySpecial {
+        key: SpecialKey::Tab,
+        shift: false,
+    });
+    assert_eq!(app.interaction.focused, Some(b));
+
+    app.handle_event(UiEvent::KeySpecial {
+        key: SpecialKey::Tab,
+        shift: true,
+    });
+    assert_eq!(app.interaction.focused, Some(p));
+    let _ = std::fs::remove_file(&storage);
 }

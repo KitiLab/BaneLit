@@ -371,3 +371,59 @@ func skipBraces(src string, i int) int {
 	}
 	return i
 }
+
+// inlineLocalStylesheets replaces local <link rel="stylesheet" href="..."> tags with <style> blocks.
+func inlineLocalStylesheets(appPath string, htmlBytes []byte) ([]byte, error) {
+	appDir, err := filepath.EvalSymlinks(filepath.Dir(appPath))
+	if err != nil {
+		return nil, err
+	}
+	linkRe := regexp.MustCompile(`(?is)<link\b([^>]*)/?>`)
+	attrRe := regexp.MustCompile(`(?is)\b(rel|href)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	src := string(htmlBytes)
+	var out strings.Builder
+	last := 0
+	for _, m := range linkRe.FindAllStringSubmatchIndex(src, -1) {
+		var relVal, href string
+		for _, am := range attrRe.FindAllStringSubmatch(src[m[2]:m[3]], -1) {
+			v := am[2]
+			if v == "" {
+				v = am[3]
+			}
+			if strings.EqualFold(am[1], "rel") {
+				relVal = v
+			} else if strings.EqualFold(am[1], "href") {
+				href = v
+			}
+		}
+		if !strings.EqualFold(relVal, "stylesheet") || href == "" {
+			continue
+		}
+		if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
+			return nil, fmt.Errorf("unsupported remote stylesheet %q", href)
+		}
+		rel := strings.TrimPrefix(href, "./")
+		cand := filepath.Join(appDir, filepath.FromSlash(rel))
+		resolved, err := filepath.EvalSymlinks(cand)
+		if err != nil {
+			return nil, fmt.Errorf("stylesheet %q missing", href)
+		}
+		if relReal, err := filepath.Rel(appDir, resolved); err != nil || strings.HasPrefix(relReal, "..") {
+			return nil, fmt.Errorf("stylesheet %q escapes app directory", href)
+		}
+		cssBytes, err := os.ReadFile(resolved)
+		if err != nil {
+			return nil, err
+		}
+		out.WriteString(src[last:m[0]])
+		out.WriteString("<style>\n")
+		out.Write(cssBytes)
+		out.WriteString("\n</style>")
+		last = m[1]
+	}
+	if last == 0 {
+		return htmlBytes, nil
+	}
+	out.WriteString(src[last:])
+	return []byte(out.String()), nil
+}
