@@ -1,3 +1,5 @@
+mod updater;
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,7 +49,9 @@ fn main() {
         "inspect" => cmd_inspect(&args[2..]),
         "test" => cmd_test(&args[2..]),
         "replay" => cmd_replay(&args[2..]),
+        "update" => cmd_update(&args[2..]),
         "bench-rows" => cmd_bench_rows(&args[2..]),
+        "--version" => println!("banelit {}", env!("CARGO_PKG_VERSION")),
         _ => usage(),
     }
 }
@@ -65,6 +69,9 @@ fn usage() -> ! {
         "  banelit test <file.html> [--click-role R --click-label L] [--type-role R --type-label L --text T] [--expect-role R --expect-label L]"
     );
     eprintln!("  banelit replay <file.html> <trace.log>");
+    eprintln!(
+        "  banelit update --pubkey <hex32> --version <v> --payload <bin> --sig <hex64> --target <bin>"
+    );
     eprintln!("  banelit bench-rows [N]");
     process::exit(2);
 }
@@ -515,6 +522,90 @@ fn cmd_replay(args: &[String]) {
     }
     app.render_if_needed();
     println!("REPLAY PASS {path} ({count} events)");
+}
+
+fn decode_hex_fixed<const N: usize>(hex: &str) -> Result<[u8; N], String> {
+    let s = hex.trim();
+    if s.len() != N * 2 {
+        return Err(format!("expected {} hex chars, got {}", N * 2, s.len()));
+    }
+    let mut out = [0u8; N];
+    for i in 0..N {
+        out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16)
+            .map_err(|_| format!("invalid hex at byte {i}"))?;
+    }
+    Ok(out)
+}
+
+fn cmd_update(args: &[String]) {
+    let mut pubkey_hex: Option<&str> = None;
+    let mut version: Option<&str> = None;
+    let mut payload_path: Option<&str> = None;
+    let mut sig_hex: Option<&str> = None;
+    let mut target_path: Option<&str> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--pubkey" => {
+                i += 1;
+                pubkey_hex = args.get(i).map(String::as_str);
+            }
+            "--version" => {
+                i += 1;
+                version = args.get(i).map(String::as_str);
+            }
+            "--payload" => {
+                i += 1;
+                payload_path = args.get(i).map(String::as_str);
+            }
+            "--sig" => {
+                i += 1;
+                sig_hex = args.get(i).map(String::as_str);
+            }
+            "--target" => {
+                i += 1;
+                target_path = args.get(i).map(String::as_str);
+            }
+            _ => usage(),
+        }
+        i += 1;
+    }
+
+    let (Some(pk_h), Some(ver), Some(pay_p), Some(sig_h), Some(tgt_p)) =
+        (pubkey_hex, version, payload_path, sig_hex, target_path)
+    else {
+        usage();
+    };
+    let pk = decode_hex_fixed::<32>(pk_h).unwrap_or_else(|e| {
+        eprintln!("invalid pubkey: {e}");
+        process::exit(1);
+    });
+    let sig = decode_hex_fixed::<64>(sig_h).unwrap_or_else(|e| {
+        eprintln!("invalid sig: {e}");
+        process::exit(1);
+    });
+    let payload = fs::read(pay_p).unwrap_or_else(|e| {
+        eprintln!("error reading payload {pay_p}: {e}");
+        process::exit(1);
+    });
+    match updater::apply_update_with_rollback(&pk, ver, &payload, &sig, Path::new(tgt_p), |bin| {
+        process::Command::new(bin)
+            .arg("--version")
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }) {
+        Ok(updater::UpdateOutcome::Updated) => println!("UPDATED {tgt_p} to {ver}"),
+        Ok(updater::UpdateOutcome::RolledBack) => {
+            eprintln!("ROLLED BACK {tgt_p} (health check failed)");
+            process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("UPDATE REJECTED: {e}");
+            process::exit(1);
+        }
+    }
 }
 
 fn cmd_bench_rows(args: &[String]) {

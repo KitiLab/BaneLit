@@ -1,11 +1,15 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
 	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -23,6 +27,8 @@ func main() {
 		err = cmdDev(os.Args[2:])
 	case "build":
 		err = cmdBuild(os.Args[2:])
+	case "package":
+		err = cmdPackage(os.Args[2:])
 	case "bench":
 		err = cmdBench(os.Args[2:])
 	case "size":
@@ -41,7 +47,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: banelit-tool <new|dev|build|bench|size|check|test> [args]")
+	fmt.Fprintln(os.Stderr, "usage: banelit-tool <new|dev|build|package|bench|size|check|test> [args]")
 	os.Exit(2)
 }
 
@@ -193,6 +199,131 @@ func cmdBuild(args []string) error {
 	}
 	fmt.Printf("built %s (%d bytes, %.2f MB)\n", outPath, len(out), float64(len(out))/(1024*1024))
 	return nil
+}
+
+func cmdPackage(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: banelit-tool package <app.html> [--name Name] [--os darwin|linux|windows] [-o dist]")
+	}
+	appPath := args[0]
+	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
+		appPath = filepath.Join(repoRoot(), appPath)
+	}
+	name := "BaneLitApp"
+	targetOS := runtime.GOOS
+	outDir := "dist"
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--name":
+			if i+1 < len(args) {
+				name = args[i+1]
+				i++
+			}
+		case "--os":
+			if i+1 < len(args) {
+				targetOS = args[i+1]
+				i++
+			}
+		case "-o":
+			if i+1 < len(args) {
+				outDir = args[i+1]
+				i++
+			}
+		}
+	}
+	if err := runCmd("cargo", "build", "--release", "-p", "banelit-cli"); err != nil {
+		return err
+	}
+	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
+	binBytes, err := os.ReadFile(baseBin)
+	if err != nil {
+		return err
+	}
+	appBytes, err := os.ReadFile(appPath)
+	if err != nil {
+		return err
+	}
+	var footer [16]byte
+	binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
+	copy(footer[8:16], appFooterMagic)
+	bundled := append(append(binBytes, appBytes...), footer[:]...)
+	outPath, err := packageBundle(targetOS, name, bundled, outDir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("packaged %s\n", outPath)
+	return nil
+}
+
+func packageBundle(targetOS, name string, binBytes []byte, outDir string) (string, error) {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", err
+	}
+	switch targetOS {
+	case "darwin":
+		appDir := filepath.Join(outDir, name+".app")
+		macosDir := filepath.Join(appDir, "Contents", "MacOS")
+		if err := os.MkdirAll(macosDir, 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(macosDir, name), binBytes, 0o755); err != nil {
+			return "", err
+		}
+		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>%s</string>
+  <key>CFBundleIdentifier</key><string>dev.banelit.%s</string>
+  <key>CFBundleName</key><string>%s</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+`, name, name, name)
+		if err := os.WriteFile(filepath.Join(appDir, "Contents", "Info.plist"), []byte(plist), 0o644); err != nil {
+			return "", err
+		}
+		return appDir, nil
+	case "linux":
+		tarPath := filepath.Join(outDir, name+"-linux.tar.gz")
+		f, err := os.Create(tarPath)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		gw := gzip.NewWriter(f)
+		defer gw.Close()
+		tw := tar.NewWriter(gw)
+		defer tw.Close()
+		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + name, Mode: 0o755, Size: int64(len(binBytes))}); err != nil {
+			return "", err
+		}
+		if _, err := tw.Write(binBytes); err != nil {
+			return "", err
+		}
+		desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\n", name, name)
+		if err := tw.WriteHeader(&tar.Header{Name: name + "/" + name + ".desktop", Mode: 0o644, Size: int64(len(desktop))}); err != nil {
+			return "", err
+		}
+		_, err = tw.Write([]byte(desktop))
+		return tarPath, err
+	case "windows":
+		zipPath := filepath.Join(outDir, name+"-windows.zip")
+		f, err := os.Create(zipPath)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		zw := zip.NewWriter(f)
+		defer zw.Close()
+		w, err := zw.Create(name + ".exe")
+		if err != nil {
+			return "", err
+		}
+		_, err = w.Write(binBytes)
+		return zipPath, err
+	default:
+		return "", fmt.Errorf("unsupported os: %s", targetOS)
+	}
 }
 
 func cmdSize(args []string) error {
