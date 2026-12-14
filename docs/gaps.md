@@ -72,7 +72,8 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 - **TodoMVC excerpt**: now passes `HTML_OK` + `CSS_OK` (full `apps/todo/index.html` runs end-to-end: add, complete, filter, `<select>` popup, delete).
 - **Card + Toolbar excerpt** (`flex-wrap`, `border-bottom`, `inline-block`, `text-decoration: underline`, `cursor`, `<label for="...">`, `<input type="checkbox">`):
   - Passes `HTML_OK (nodes=23)`; next blocker `CSS_ERR: unsupported CSS property cursor`.
-- **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js`)**:
+- **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js` + `compat.module.js`)**:
   - Multi-file `apps/preact-todo/` (`importmap`, `TodoItem`, `FilterBar`, `useState`, keyed list, checkbox/radio/select) runs end-to-end (add, toggle, filter, delete) and bundles into a single `.app`.
-  - Remaining framework blockers: `el.style.*` (inline style objects), `Event` bubbling, and `document.createDocumentFragment`.
+  - Multi-file `apps/react-app/` (`preact/compat` via `importmap`, zero-Node `.jsx` transpilation, `React.createElement`, `useState`, keyed list) runs end-to-end (add, toggle, delete).
+  - Remaining framework blockers: `el.style.*` (inline style objects), `Event` bubbling, `<form>` submit synthesis on `<button type="submit">`, and `document.createDocumentFragment`.
 

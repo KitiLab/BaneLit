@@ -45,7 +45,8 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `document.getElementById(id)`, `document.querySelector(sel)`, `document.createElement(tag)`
 - `el.textContent`, `el.innerHTML` (strictly validated; throws `Error` on unsupported HTML/inline `style`), `el.value`, `el.checked`, `el.disabled`, `el.id`, `el.className`, `el.nodeType`, `el.data`, `el.childNodes`, `el.firstChild`, `el.nextSibling`, `el.parentNode`, `el.attributes`, `el.contains(other)`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.getAttribute(k)`, `el.setAttribute(k, v)`, `el.removeAttribute(k)`, `el.appendChild(c)`, `el.insertBefore(c, r)`, `el.removeChild(c)`, `el.remove()`, `el.addEventListener(type, fn)`, `el.removeEventListener(type, fn)`
 - `document.createElementNS(ns, tag)`, `document.createTextNode(text)`
-- ES modules: `<script type="module">` (inline or `src`), `<script type="importmap">`, relative disk imports, and single-file bundling in `banelit build`
+- ES modules: `<script type="module">` (inline or `src`), `<script type="importmap">`, relative disk imports, extensionless `.js`/`.jsx`/`.mjs` resolution, zero-Node `.jsx` transpilation (`h` / `React.createElement` + fragments + spreads), and module-graph-only bundling in `banelit build`/`package`
+- Frameworks: Preact (`preact`, `preact/hooks`) and React-compatible apps via `preact/compat` (`importmap` mapping `react` / `react-dom`)
 - `fetch(url)` (async `Promise`-based, non-blocking, host-allowlisted with per-redirect checks)
 - `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `requestAnimationFrame`, `cancelAnimationFrame`
 - `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)

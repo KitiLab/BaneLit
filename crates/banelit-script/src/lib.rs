@@ -11,6 +11,8 @@ use banelit_core::permissions::{Permission, PermissionDecision, PermissionPolicy
 use rquickjs::loader::{Loader, Resolver};
 use rquickjs::{Context, Ctx, Function, Module, Runtime};
 
+pub mod jsx;
+
 #[derive(Debug, Clone)]
 pub struct TimerEntry {
     pub id: u32,
@@ -204,11 +206,19 @@ impl Resolver for MemModuleLoader {
         } else {
             normalize_module_path(base, name)
         };
-        if self.modules.lock().unwrap().contains_key(&norm) {
-            return Ok(norm);
+        let mut candidates = vec![norm.clone()];
+        let last_seg = norm.rsplit('/').next().unwrap_or(&norm);
+        if !last_seg.contains('.') {
+            candidates.push(format!("{norm}.js"));
+            candidates.push(format!("{norm}.jsx"));
+            candidates.push(format!("{norm}.mjs"));
         }
-        if self.resolve_disk_path(&norm).is_some() {
-            return Ok(norm);
+        for cand in candidates {
+            if self.modules.lock().unwrap().contains_key(&cand)
+                || self.resolve_disk_path(&cand).is_some()
+            {
+                return Ok(cand);
+            }
         }
         Err(rquickjs::Error::new_resolving(base, name))
     }
@@ -229,6 +239,11 @@ impl Loader for MemModuleLoader {
                     .ok_or_else(|| rquickjs::Error::new_loading(name))?;
                 std::fs::read_to_string(path).map_err(|_| rquickjs::Error::new_loading(name))?
             }
+        };
+        let code = if name.ends_with(".jsx") {
+            jsx::transpile_jsx(&code).map_err(|_| rquickjs::Error::new_loading(name))?
+        } else {
+            code
         };
         Module::declare(ctx.clone(), name, code)
     }

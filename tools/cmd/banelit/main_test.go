@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,38 @@ func TestNewPreactTemplateOffline(t *testing.T) {
 	}
 }
 
+func TestCollectModulesExcludesUnreferencedSecret(t *testing.T) {
+	dir := t.TempDir()
+	html := `<!DOCTYPE html><html><head>
+<script type="importmap">{"imports":{"lib":"./vendor/lib.js"}}</script>
+</head><body>
+<script type="module" src="./app.js"></script>
+</body></html>`
+	_ = os.MkdirAll(filepath.Join(dir, "vendor"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte(html), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "app.js"), []byte(`import { x } from "lib"; import "./used.js"; console.log(x);`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "used.js"), []byte(`export const y = 1;`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "vendor", "lib.js"), []byte(`export const x = 2;`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "secret.js"), []byte(`export const API_KEY = "do-not-bundle";`), 0o644)
+
+	mods, err := collectModules(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatalf("collectModules failed: %v", err)
+	}
+	got := map[string]bool{}
+	for _, m := range mods {
+		got[m.name] = true
+	}
+	for _, want := range []string{"app.js", "used.js", "vendor/lib.js"} {
+		if !got[want] {
+			t.Fatalf("expected %s in bundle, got %v", want, got)
+		}
+	}
+	if got["secret.js"] {
+		t.Fatalf("unreferenced secret.js must not be bundled, got %v", got)
+	}
+}
+
 func TestPackageBundlesPerOS(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {
@@ -52,5 +85,13 @@ func TestPackageBundlesPerOS(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, tc.expect)); err != nil {
 			t.Fatalf("missing %s: %v", tc.expect, err)
 		}
+	}
+	icns, err := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Resources/icon.icns"))
+	if err != nil || string(icns[:4]) != "icns" {
+		t.Fatalf("expected valid icon.icns in Demo.app, err=%v", err)
+	}
+	plist, _ := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Info.plist"))
+	if !strings.Contains(string(plist), "<key>CFBundleIconFile</key><string>icon</string>") {
+		t.Fatalf("expected CFBundleIconFile in Info.plist")
 	}
 }

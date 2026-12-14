@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-v1.0.0-rc.1 Stability (complete)
+Batches 1–5 Complete (UI basics, async/fetch, ES modules, Preact/React compat, zero-Node JSX)
 
 ## Done
+- **Batches 1–5**:
+  - DOM mutation (`innerHTML`), timers/microtasks/`rAF`, async non-blocking `fetch()`, `<select>` popup, CSS variables/shorthand/box-shadow/positioning, detached-node & JS wrapper cache pruning over 10,000 redraws.
+  - Relative ES module imports, `<script type="importmap">`, `banelit new --template preact`, module-graph-only bundling in `build`/`package` (unreferenced files excluded), zero-Node `.jsx` transpilation (`crates/banelit-script/src/jsx.rs`), and `preact/compat` (`apps/react-app`).
 - **v0.1.0 (M0–M5 + Refinement)**: Core HTML/CSS/JS runtime, virtualized notes app, DPI scaling, AccessKit + IME, 1x/2x golden PNGs across Linux/macOS/Windows CI.
 - **v0.2.0 (Text and images)**: `Inter.ttf` + `rustybuzz` shaping, `--features cjk`, CJK line breaking, PNG/JPEG `<img>`, `<svg>` subset, CJK notes byte-identical across CI (`3.12 MB`, `282.60 ms`, `26.5 MB`, `0.00%` idle CPU).
 - **v0.3.0 (Developer experience)**: `format_with_source`, `banelit check`, `inspect` matched rules, `test` by role/label, redacted crash replay, 4 apps, `docs/getting-started.md` (`3.14 MB`, `300.71 ms`, `25.0 MB`, `0.00%` idle CPU).
