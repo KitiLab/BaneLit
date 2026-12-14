@@ -19,6 +19,7 @@ const ALLOWED_ATTRS: &[&str] = &[
     "placeholder",
     "disabled",
     "open",
+    "dir",
     "role",
     "aria-label",
     "href",

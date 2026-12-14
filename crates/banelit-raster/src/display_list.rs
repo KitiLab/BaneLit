@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use banelit_core::css::{BorderStyle, ComputedStyle, Edges, Overflow, Visibility};
+use banelit_core::css::{BorderStyle, ComputedStyle, Direction, Edges, Overflow, Visibility};
 use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::fx::{Color, Fx};
 use banelit_layout::LayoutBox;
@@ -35,6 +35,7 @@ pub enum DisplayItem {
         text: String,
         font_size: Fx,
         color: Color,
+        rtl: bool,
     },
     DrawImage {
         x: i32,
@@ -233,6 +234,7 @@ fn emit_box(
                             run.font_size.mul_fx(scale)
                         },
                         color: apply_opacity(run_st.color, opacity),
+                        rtl: run_st.direction == Direction::Rtl,
                     });
                 }
             }
@@ -305,10 +307,11 @@ pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont
                 text,
                 font_size,
                 color,
+                rtl,
             } => {
                 let baseline_y = *y + font.ascender_px(*font_size);
                 let mut pen_x = Fx::from_int(*x);
-                let shaped = font.shape_text(text, *font_size);
+                let shaped = font.shape_text_dir(text, *font_size, *rtl);
                 for sg in shaped {
                     let g = font.rasterize_glyph_id(sg.font_idx, sg.gid, *font_size);
                     let gx0 = pen_x.to_int_round() + sg.x_offset + g.bearing_x;

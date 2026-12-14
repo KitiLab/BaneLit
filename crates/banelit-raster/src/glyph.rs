@@ -111,37 +111,62 @@ impl EmbeddedFont {
 
     /// Shape text with per-character font fallback using rustybuzz.
     pub fn shape_text(&self, text: &str, font_size: Fx) -> Vec<ShapedGlyph> {
-        let mut out = Vec::new();
+        self.shape_text_dir(text, font_size, false)
+    }
+
+    /// Shape text with bidi run splitting/reordering (`rtl_base = true` for RTL base direction).
+    pub fn shape_text_dir(&self, text: &str, font_size: Fx, rtl_base: bool) -> Vec<ShapedGlyph> {
+        // Split into contiguous (font_idx, is_rtl) runs in logical order.
+        let mut runs: Vec<(usize, bool, &str)> = Vec::new();
         let mut run_start = 0;
-        let mut run_font: Option<usize> = None;
+        let mut run_key: Option<(usize, bool)> = None;
 
         for (idx, ch) in text.char_indices() {
-            let f = self.resolve_font_for_char(ch);
-            match run_font {
-                Some(cur) if cur != f => {
-                    self.shape_run(cur, &text[run_start..idx], font_size, &mut out);
+            let key = (self.resolve_font_for_char(ch), is_rtl_char(ch));
+            match run_key {
+                Some(cur) if cur != key => {
+                    runs.push((cur.0, cur.1, &text[run_start..idx]));
                     run_start = idx;
-                    run_font = Some(f);
+                    run_key = Some(key);
                 }
                 None => {
                     run_start = idx;
-                    run_font = Some(f);
+                    run_key = Some(key);
                 }
                 _ => {}
             }
         }
-        if let Some(cur) = run_font
+        if let Some(cur) = run_key
             && run_start < text.len()
         {
-            self.shape_run(cur, &text[run_start..], font_size, &mut out);
+            runs.push((cur.0, cur.1, &text[run_start..]));
+        }
+
+        if rtl_base && runs.len() > 1 {
+            runs.reverse();
+        }
+
+        let mut out = Vec::new();
+        for (font_idx, is_rtl, slice) in runs {
+            self.shape_run(font_idx, slice, font_size, is_rtl, &mut out);
         }
         out
     }
 
-    fn shape_run(&self, font_idx: usize, slice: &str, font_size: Fx, out: &mut Vec<ShapedGlyph>) {
+    fn shape_run(
+        &self,
+        font_idx: usize,
+        slice: &str,
+        font_size: Fx,
+        rtl: bool,
+        out: &mut Vec<ShapedGlyph>,
+    ) {
         let entry = &self.faces[font_idx];
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(slice);
+        if rtl {
+            buffer.set_direction(rustybuzz::Direction::RightToLeft);
+        }
         let shaped = rustybuzz::shape(entry.buzz_face(), &[], buffer);
         let scale = font_size.raw() as i64;
         let upem = entry.units_per_em;
@@ -231,6 +256,19 @@ impl EmbeddedFont {
             alpha,
         }
     }
+}
+
+fn is_rtl_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0750..=0x077F
+            | 0x08A0..=0x08FF
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+    )
 }
 
 /// 4x4 supersampled non-zero winding scanline rasterizer over 26.6 fixed-point edges.
@@ -492,6 +530,18 @@ mod tests {
         let shaped = font.shape_text("Hello", sz);
         assert_eq!(shaped.len(), 5);
         assert_eq!(shaped[0].font_idx, 0);
+    }
+
+    #[test]
+    fn rtl_bidi_reorders_mixed_runs() {
+        let font = EmbeddedFont::new();
+        let sz = Fx::from_int(16);
+        let ltr = font.shape_text_dir("ab\u{0627}\u{0628}", sz, false);
+        let rtl = font.shape_text_dir("ab\u{0627}\u{0628}", sz, true);
+        assert_eq!(ltr.len(), 4);
+        assert_eq!(rtl.len(), 4);
+        // Under RTL base direction, visual order places the Arabic run before the Latin run.
+        assert_ne!(ltr[0].gid, rtl[0].gid);
     }
 
     #[cfg(feature = "cjk")]
