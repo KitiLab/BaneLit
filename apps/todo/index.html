@@ -3,52 +3,148 @@
 <head>
 <title>BaneLit Todo</title>
 <style>
-  body { background-color: #f8fafc; padding: 24px; color: #0f172a; }
-  .panel { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; max-width: 520px; }
+  body {
+    --bg: #f8fafc;
+    --panel: #ffffff;
+    --accent: #2563eb;
+    --border: #cbd5e1;
+    background: var(--bg);
+    padding: 24px;
+    color: #0f172a;
+  }
+  .panel {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    max-width: 560px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  }
+  .badge {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 12px;
+  }
   h1 { font-size: 20px; margin-bottom: 12px; color: #0f172a; }
   .row { display: flex; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
-  input { flex-grow: 1; padding: 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 14px; background-color: #ffffff; color: #0f172a; }
-  .chk { flex-grow: 0; }
-  .done { text-decoration: line-through; color: #64748b; }
-  button { padding: 8px 14px; border: 1px solid #2563eb; border-radius: 6px; background-color: #2563eb; color: #ffffff; font-size: 14px; }
-  button:hover { background-color: #1d4ed8; }
+  .text-inp { flex-grow: 1; padding: 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 14px; background: #ffffff; color: #0f172a; }
+  .btn { padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #ffffff; font-size: 14px; }
+  .btn:hover { background: #1d4ed8; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 13px; }
+  .filter-opt { display: flex; align-items: center; gap: 4px; }
   .item { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
-  .item-btn { background-color: #e2e8f0; border: 1px solid #cbd5e1; color: #0f172a; font-size: 12px; padding: 4px 8px; }
+  .item-left { display: flex; align-items: center; gap: 8px; }
+  .done { text-decoration: line-through; color: #64748b; }
+  .del-btn { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; font-size: 12px; padding: 4px 8px; border-radius: 4px; }
 </style>
 </head>
 <body>
   <div class="panel">
+    <span id="count-badge" class="badge">2 left</span>
     <h1>BaneLit Todo</h1>
     <div class="row">
-      <input id="todo-input" type="text" aria-label="New task" placeholder="Add a task..." />
-      <button id="add-btn">Add</button>
+      <input id="todo-input" class="text-inp" type="text" aria-label="New task" placeholder="Add a task..." />
+      <button id="add-btn" class="btn">Add</button>
     </div>
-    <div class="item">
-      <input id="done-sample" class="chk" type="checkbox" checked />
-      <label for="done-sample" class="done">Ship v0.3 DX</label>
+    <div class="filters">
+      <span class="filter-opt"><input id="f-all" type="radio" name="filter" checked /><label for="f-all">All</label></span>
+      <span class="filter-opt"><input id="f-active" type="radio" name="filter" /><label for="f-active">Active</label></span>
+      <span class="filter-opt"><input id="f-done" type="radio" name="filter" /><label for="f-done">Completed</label></span>
+      <select id="sort-select" value="asc">
+        <option value="asc" selected>Oldest first</option>
+        <option value="desc">Newest first</option>
+      </select>
     </div>
     <div id="todo-list"></div>
   </div>
   <script>
-    var items = ["Ship v0.3 DX", "Write docs"];
-    function renderList() {
-      var list = document.getElementById("todo-list");
-      var html = "";
-      for (var i = 0; i < items.length; i++) {
-        html += '<div class="item"><span>' + items[i] + '</span></div>';
-      }
-      list.innerHTML = html;
+    var items = [
+      { id: 1, text: "Ship v0.3 DX", done: true },
+      { id: 2, text: "Write docs", done: false }
+    ];
+    var nextId = 3;
+    var filterMode = "all";
+    var sortOrder = "asc";
+
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
-    var addBtn = document.getElementById("add-btn");
-    addBtn.addEventListener("click", function() {
+
+    function renderList() {
+      var left = 0;
+      for (var i = 0; i < items.length; i++) {
+        if (!items[i].done) left++;
+      }
+      document.getElementById("count-badge").textContent = left + " left";
+
+      var view = [];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (filterMode === "active" && it.done) continue;
+        if (filterMode === "done" && !it.done) continue;
+        view.push(it);
+      }
+      if (sortOrder === "desc") view.reverse();
+
+      var html = "";
+      for (var i = 0; i < view.length; i++) {
+        var it = view[i];
+        var chkAttr = it.done ? " checked" : "";
+        var lblCls = it.done ? " class=\"done\"" : "";
+        html += "<div class=\"item\">"
+          + "<div class=\"item-left\">"
+          + "<input id=\"chk-" + it.id + "\" type=\"checkbox\"" + chkAttr + " />"
+          + "<label id=\"lbl-" + it.id + "\" for=\"chk-" + it.id + "\"" + lblCls + ">" + esc(it.text) + "</label>"
+          + "</div>"
+          + "<button id=\"del-" + it.id + "\" class=\"del-btn\">Delete</button>"
+          + "</div>";
+      }
+      document.getElementById("todo-list").innerHTML = html;
+
+      for (var i = 0; i < view.length; i++) {
+        (function(id) {
+          document.getElementById("chk-" + id).addEventListener("change", function() {
+            for (var j = 0; j < items.length; j++) {
+              if (items[j].id === id) items[j].done = !items[j].done;
+            }
+            renderList();
+          });
+          document.getElementById("del-" + id).addEventListener("click", function() {
+            var next = [];
+            for (var j = 0; j < items.length; j++) {
+              if (items[j].id !== id) next.push(items[j]);
+            }
+            items = next;
+            renderList();
+          });
+        })(view[i].id);
+      }
+    }
+
+    document.getElementById("add-btn").addEventListener("click", function() {
       var inp = document.getElementById("todo-input");
-      var v = inp.getAttribute("value") || "";
+      var v = (inp.value || "").trim();
       if (v.length > 0) {
-        items.push(v);
-        inp.setAttribute("value", "");
+        items.push({ id: nextId++, text: v, done: false });
+        inp.value = "";
         renderList();
       }
     });
+    document.getElementById("f-all").addEventListener("change", function() { filterMode = "all"; renderList(); });
+    document.getElementById("f-active").addEventListener("change", function() { filterMode = "active"; renderList(); });
+    document.getElementById("f-done").addEventListener("change", function() { filterMode = "done"; renderList(); });
+    document.getElementById("sort-select").addEventListener("change", function(ev) {
+      sortOrder = ev.target.value || "asc";
+      renderList();
+    });
+
     renderList();
   </script>
 </body>

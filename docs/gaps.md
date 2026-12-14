@@ -10,7 +10,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 |---|---|---|
 | Document & structure tags (`html`, `head`, `title`, `style`, `script`, `body`, `div`, `section`, `header`, `footer`, `main`, `nav`) | **working** | `ALLOWED_TAGS` (`html.rs:5-10`) |
 | Typography & list tags (`p`, `h1`–`h6`, `ul`, `ol`, `li`, `span`, `a`, `strong`, `em`, `code`, `br`) | **working** | `ALLOWED_TAGS`; `<a>` has no navigation/click default yet |
-| Form & interactive tags (`button`, `input`, `textarea`, `dialog`) | **partial** | Text `input`, `textarea`, `button`, `dialog` work; missing `<label>`, `<select>`, `<option>`, `<form>`, `<fieldset>`, `checkbox`/`radio`/`range`/`file` inputs |
+| Form & interactive tags (`button`, `input`, `textarea`, `select`, `option`, `label`, `dialog`) | **partial** | Text `input`, `checkbox`, `radio`, `textarea`, `select`/`option`, `label for`, `button`, `dialog` work; missing `<form>`, `<fieldset>`, `range`/`file` inputs |
 | Data & menu tags (`table`, `thead`, `tbody`, `tr`, `th`, `td`, `menu`, `menuitem`) | **partial** | Layout & basic table/menu rendering work; no `colspan`/`rowspan`, no native OS menu binding |
 | Media & vector tags (`img`, `svg`, `rect`, `circle`, `line`, `path`) | **partial** | PNG/JPEG `img` (`data:` or file) and 4 SVG primitives work; missing `<video>`, `<audio>`, `<canvas>`, `<iframe>`, `<polygon>`, `<text>`, `<g>`, `<defs>`, `<use>` |
 | Attributes (`id`, `class`, `type`, `value`, `placeholder`, `disabled`, `open`, `dir`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewbox`, `data-*`, SVG attrs) | **partial** | `ALLOWED_ATTRS` (`html.rs:14-46`); `placeholder` parsed but not rendered; `style="..."` inline attr rejected; missing `tabindex`, `name`, `checked`, `for`, `title`, `aria-*` beyond `aria-label` |
@@ -23,13 +23,13 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 | Feature | Status | Code Reality |
 |---|---|---|
 | Selectors (`*`, `tag`, `.class`, `#id`, `A B`, `A > B`, `A, B`, `:hover`, `:focus`, `:active`, `:disabled`) | **partial** | Missing attribute selectors (`[type="text"]`), `:first-child`/`:nth-child`, `:checked`, `:not()`, `::before`/`::after`, `+`/`~` combinators |
-| Box model (`display: block|inline|flex|grid|table|table-row|table-cell|none`, `box-sizing`, `width`/`height`/`min-*`/`max-*`, `margin`, `padding`, `border`, `border-radius`) | **partial** | Missing `inline-block`, `inline-flex`, `border-top/right/bottom/left` shorthands, `rem`/`em`/`vw`/`vh` units, `calc()`, per-corner `border-radius` |
-| Flexbox (`flex-direction`, `justify-content`, `align-items`, `flex-grow`, `flex-shrink`, `flex-basis`, `gap`) | **partial** | Missing `flex-wrap`, `row-gap`/`column-gap`, `align-self`, `align-content`, `order`, `flex` shorthand |
+| Box model (`display: block|inline|inline-block|flex|grid|table|table-row|table-cell|none`, `box-sizing`, `width`/`height`/`min-*`/`max-*`, `margin`, `padding`, `border`/`border-top/right/bottom/left`, `border-radius`) | **partial** | Missing `inline-flex`, `rem`/`em`/`vw`/`vh` units, `calc()`, per-corner `border-radius` |
+| Flexbox (`flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `flex-grow`, `flex-shrink`, `flex-basis`, `gap`) | **partial** | Missing `row-gap`/`column-gap`, `align-self`, `align-content`, `order`, `flex` shorthand |
 | Grid (`grid-template-columns` with `px`, `fr`, `repeat`) | **partial** | Missing `grid-template-rows`, `grid-column`/`grid-row` spans, `minmax()`, `auto-fit`/`auto-fill` |
-| Positioning (`position: static|relative|absolute|fixed|sticky`, `top`, `right`, `bottom`, `left`, `z-index`) | **missing** | Not in `Decl` (`css.rs:269-308`) |
-| Visual (`background-color`, `color`, `opacity`, `overflow`, `visibility`) | **partial** | Missing `background` shorthand, `linear-gradient`, `background-image`, `box-shadow`, `outline`, `cursor`, `transform`, `filter`, `transition`/`animation` |
-| Typography (`font-size`, `font-weight`, `line-height`, `text-align`, `direction`) | **partial** | `rtl` parsed in `Direction`, not shaped via bidi; missing `font-family`, `font-style` (italic), `text-decoration` (underline/line-through), `white-space` (`nowrap`/`pre`), `text-overflow: ellipsis`, `letter-spacing` |
-| At-rules & variables (`--var`, `var()`, `@media`, `@keyframes`, `@font-face`) | **missing** | CSS custom properties and media queries rejected at parse time |
+| Positioning (`position: static|relative|absolute|fixed`, `top`, `right`, `bottom`, `left`, `z-index`) | **partial** | `static`/`relative`/`absolute`/`fixed` + `z-index` work; missing `sticky` |
+| Visual (`background`/`background-color`, `color`, `opacity`, `box-shadow`, `overflow`, `visibility`) | **partial** | Missing `linear-gradient`, `background-image`, `outline`, `cursor`, `transform`, `filter`, `transition`/`animation` |
+| Typography (`font-size`, `font-weight`, `line-height`, `text-align`, `text-decoration`, `direction`) | **partial** | `rtl` parsed in `Direction`, not shaped via bidi; `underline`/`line-through` work; missing `font-family`, `font-style`, `white-space`, `text-overflow: ellipsis`, `letter-spacing` |
+| At-rules & variables (`--var`, `var()`, `@media`, `@keyframes`, `@font-face`) | **partial** | `--var` and `var(--name, fallback)` work; `@media`, `@keyframes`, `@font-face` rejected at parse time |
 
 ---
 
@@ -39,9 +39,9 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 |---|---|---|
 | Engine (`QuickJsEngine`) | **working** | ES2023 via `rquickjs`; synchronous eval & event dispatch |
 | DOM queries (`document.getElementById`, `querySelector`, `createElement`) | **partial** | `querySelector` only handles `#id`, `.class`, `tag`; missing `querySelectorAll`, `createTextNode`, `document.body`, `document.head` |
-| Element properties & tree (`textContent`, `value`, `scrollTop`, `getAttribute`, `setAttribute`, `removeAttribute`, `appendChild`, `removeChild`, `classList`) | **partial** | Missing `innerHTML`/`outerHTML`, `children`, `parentNode`, `nextElementSibling`, `remove()`, `insertBefore()`, `replaceChildren()`, `dataset`, `style.*`, `focus()`, `blur()`, `checked`, `disabled` property |
-| Events (`addEventListener`, `click`, `input`, `keydown`? etc.) | **partial** | `addEventListener` registers JS callback; missing `removeEventListener`, bubbling/capture, `preventDefault()`, `stopPropagation()`, `KeyboardEvent` (`key`, `code`, `ctrlKey`), `MouseEvent` coords, `change`, `submit`, `focus`/`blur` events, `DOMContentLoaded` |
-| Timers & async (`setTimeout`, `setInterval`, `clearTimeout`, `requestAnimationFrame`, `queueMicrotask`, `Promise` resolution loop) | **missing** | No event-loop timer/microtask pump in `ShellRunner` |
+| Element properties & tree (`textContent`, `innerHTML`, `value`, `checked`, `disabled`, `scrollTop`, `getAttribute`, `setAttribute`, `removeAttribute`, `appendChild`, `removeChild`, `classList`) | **partial** | `innerHTML` parses strictly (throws `Error` on bad input); missing `outerHTML`, `children`, `parentNode`, `nextElementSibling`, `remove()`, `insertBefore()`, `replaceChildren()`, `dataset`, `style.*`, `focus()`, `blur()` |
+| Events (`addEventListener`, `click`, `input`, `change`) | **partial** | `addEventListener` registers JS callback; missing `removeEventListener`, bubbling/capture, `preventDefault()`, `stopPropagation()`, `KeyboardEvent`, `MouseEvent` coords, `submit`, `focus`/`blur` events, `DOMContentLoaded` |
+| Timers & async (`setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `requestAnimationFrame`, `queueMicrotask`, `Promise` job queue) | **working** | QuickJS job queue drained after eval/events; `ShellRunner::about_to_wait` pumps timers via `ControlFlow::WaitUntil` |
 | Storage (`storage.getItem`, `setItem`, `removeItem`) | **partial** | Custom `storage` global (not `localStorage`/`sessionStorage`); TSV-backed; denied by default unless permitted |
 | Networking (`net.fetch`) | **partial** | Synchronous `curl` GET-only wrapper returning `{ok, text|error}`; missing standard `fetch()`, `POST`/`PUT`/`DELETE`, headers, JSON body, `WebSocket`, `EventSource` |
 | Errors & diagnostics (`console.log`) | **partial** | Only `console.log`; missing `console.warn`/`error`, `window.onerror`, `JSON`/`URL`/`TextEncoder` polyfills beyond QuickJS builtins |
@@ -69,10 +69,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 
 ## 5. Real Open-Source UI Probes
 
-- **TodoMVC excerpt** (`<section>`, `<header>`, `<input type="checkbox">`, `<label for="...">`, `border-bottom`, `text-decoration: line-through`):
-  - Before Batch 1: failed at HTML (`unsupported HTML element <label>`).
-  - After Batch 1: `HTML_OK (nodes=38)`; next blocker `CSS_ERR: unsupported CSS property background` (and `position`, `box-shadow`).
+- **TodoMVC excerpt**: now passes `HTML_OK` + `CSS_OK` (full `apps/todo/index.html` runs end-to-end: add, complete, filter, sort, delete).
 - **Card + Toolbar excerpt** (`flex-wrap`, `border-bottom`, `inline-block`, `text-decoration: underline`, `cursor`, `<label for="...">`, `<input type="checkbox">`):
-  - Before Batch 1: failed at HTML (`unsupported HTML element <label>`).
-  - After Batch 1: `HTML_OK (nodes=23)`; next blocker `CSS_ERR: unsupported CSS property flex-wrap` (and `display: inline-block`, `cursor`).
+  - Passes `HTML_OK (nodes=23)`; next blocker `CSS_ERR: unsupported CSS property cursor`.
 

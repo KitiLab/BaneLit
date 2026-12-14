@@ -36,8 +36,10 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
                 .unwrap_or_else(|| collect_direct_text(doc, id));
             let disabled = el.attrs.contains_key("disabled");
             let value = if el.tag == "input"
-                && el.attrs.get("type").map(String::as_str) == Some("checkbox")
-            {
+                && matches!(
+                    el.attrs.get("type").map(String::as_str),
+                    Some("checkbox" | "radio")
+                ) {
                 Some(
                     if el.attrs.contains_key("checked") {
                         "true"
@@ -46,7 +48,7 @@ fn build_rec(doc: &Document, id: NodeId) -> Option<A11yNode> {
                     }
                     .to_string(),
                 )
-            } else if matches!(el.tag.as_str(), "input" | "textarea") {
+            } else if matches!(el.tag.as_str(), "input" | "textarea" | "select") {
                 Some(el.attrs.get("value").cloned().unwrap_or_default())
             } else {
                 None
@@ -72,6 +74,8 @@ fn default_role(tag: &str, input_type: Option<&str>) -> &'static str {
     match tag {
         "button" => "button",
         "input" if input_type == Some("checkbox") => "checkbox",
+        "input" if input_type == Some("radio") => "radio",
+        "select" => "combobox",
         "input" | "textarea" => "textbox",
         "dialog" => "dialog",
         "menu" => "menu",

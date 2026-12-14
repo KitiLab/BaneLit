@@ -5,9 +5,9 @@ use crate::dom::{Document, NodeId, StyleBlock};
 const ALLOWED_TAGS: &[&str] = &[
     "html", "head", "title", "style", "script", "body", "div", "section", "header", "footer",
     "main", "nav", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "span", "a",
-    "strong", "em", "code", "br", "label", "button", "input", "textarea", "dialog", "table",
-    "thead", "tbody", "tr", "th", "td", "menu", "menuitem", "img", "svg", "rect", "circle", "line",
-    "path",
+    "strong", "em", "code", "br", "label", "button", "input", "textarea", "select", "option",
+    "dialog", "table", "thead", "tbody", "tr", "th", "td", "menu", "menuitem", "img", "svg",
+    "rect", "circle", "line", "path",
 ];
 
 const VOID_TAGS: &[&str] = &["br", "input", "img"];
@@ -16,10 +16,12 @@ const ALLOWED_ATTRS: &[&str] = &[
     "id",
     "class",
     "type",
+    "name",
     "value",
     "placeholder",
     "disabled",
     "checked",
+    "selected",
     "for",
     "open",
     "dir",
@@ -454,6 +456,55 @@ fn decode_entities(raw: &str, file: &str, line: usize, col: usize) -> Result<Str
         i += ch.len_utf8();
     }
     Ok(out)
+}
+
+pub fn parse_html_fragment(
+    file: &str,
+    src: &str,
+    doc: &mut Document,
+    parent: NodeId,
+) -> Result<()> {
+    let frag = parse_html(file, src)?;
+    if !frag.styles.is_empty() || !frag.scripts.is_empty() {
+        return Err(Diagnostic::new(
+            file,
+            1,
+            1,
+            "`<style>` and `<script>` are not allowed inside `innerHTML`",
+            "move styles/scripts to document `<head>` or `<body>`",
+        ));
+    }
+    doc.clear_children(parent);
+    for &child in &frag.node(frag.root).children {
+        clone_subtree(&frag, child, doc, parent);
+    }
+    Ok(())
+}
+
+fn clone_subtree(src_doc: &Document, src_id: NodeId, dst_doc: &mut Document, dst_parent: NodeId) {
+    match &src_doc.node(src_id).kind {
+        crate::dom::NodeKind::Document => {}
+        crate::dom::NodeKind::Text(t) => {
+            let tid = dst_doc.create_text(t);
+            dst_doc.append_child(dst_parent, tid);
+        }
+        crate::dom::NodeKind::Element(el) => {
+            let eid = dst_doc.create_element(&el.tag);
+            if let Some(id) = &el.id {
+                dst_doc.set_attribute(eid, "id", id);
+            }
+            for cls in &el.classes {
+                dst_doc.add_class(eid, cls);
+            }
+            for (k, v) in &el.attrs {
+                dst_doc.set_attribute(eid, k, v);
+            }
+            dst_doc.append_child(dst_parent, eid);
+            for &c in &src_doc.node(src_id).children {
+                clone_subtree(src_doc, c, dst_doc, eid);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

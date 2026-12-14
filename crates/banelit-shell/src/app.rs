@@ -18,6 +18,19 @@ use banelit_script::{JsEngine, QuickJsEngine, ScriptState};
 use crate::editor::{TextEditor, system_clipboard_get, system_clipboard_set};
 use crate::events::{SpecialKey, UiEvent};
 
+fn option_value(doc: &banelit_core::dom::Document, opt_id: NodeId) -> String {
+    if let Some(v) = doc.get_attribute(opt_id, "value") {
+        return v.to_string();
+    }
+    let mut txt = String::new();
+    for &tc in &doc.node(opt_id).children {
+        if let NodeKind::Text(t) = &doc.node(tc).kind {
+            txt.push_str(t);
+        }
+    }
+    txt
+}
+
 pub struct BaneLitApp {
     pub state: ScriptState,
     pub js: Box<dyn JsEngine>,
@@ -148,6 +161,29 @@ impl BaneLitApp {
             );
         }
         Ok(app)
+    }
+
+    pub fn pump_async(&mut self) -> bool {
+        match self.js.pump_timers(&mut self.state) {
+            Ok(true) => {
+                self.relayout_if_needed();
+                self.dirty_paint = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn next_timer_delay_ms(&mut self) -> Option<u64> {
+        if self.state.timers.is_empty() {
+            return None;
+        }
+        let now = self.state.host.now_ms();
+        self.state
+            .timers
+            .iter()
+            .map(|t| t.fire_at_ms.saturating_sub(now))
+            .min()
     }
 
     pub fn relayout_if_needed(&mut self) {
@@ -723,14 +759,23 @@ impl BaneLitApp {
                     self.dirty_paint = true;
                 }
                 if let Some(nid) = hit {
-                    let is_checkbox = matches!(
-                        &self.state.doc.node(nid).kind,
-                        NodeKind::Element(el)
-                            if el.tag == "input"
-                                && el.attrs.get("type").map(String::as_str) == Some("checkbox")
-                                && !el.attrs.contains_key("disabled")
-                    );
-                    if is_checkbox {
+                    let control_kind = match &self.state.doc.node(nid).kind {
+                        NodeKind::Element(el) if !el.attrs.contains_key("disabled") => {
+                            if el.tag == "input" {
+                                match el.attrs.get("type").map(String::as_str) {
+                                    Some("checkbox") => Some(0u8),
+                                    Some("radio") => Some(1u8),
+                                    _ => None,
+                                }
+                            } else if el.tag == "select" {
+                                Some(2u8)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if control_kind == Some(0) {
                         if self.state.doc.get_attribute(nid, "checked").is_some() {
                             self.state.doc.remove_attribute(nid, "checked");
                         } else {
@@ -738,6 +783,71 @@ impl BaneLitApp {
                         }
                         self.dirty_paint = true;
                         let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                    } else if control_kind == Some(1) {
+                        let group = self
+                            .state
+                            .doc
+                            .get_attribute(nid, "name")
+                            .map(str::to_string);
+                        if let Some(gname) = group {
+                            let all_ids: Vec<NodeId> = (0..self.state.doc.nodes.len())
+                                .map(NodeId)
+                                .filter(|&id| {
+                                    matches!(
+                                        &self.state.doc.node(id).kind,
+                                        NodeKind::Element(el)
+                                            if el.tag == "input"
+                                                && el.attrs.get("type").map(String::as_str) == Some("radio")
+                                                && el.attrs.get("name").map(String::as_str) == Some(gname.as_str())
+                                    )
+                                })
+                                .collect();
+                            for rid in all_ids {
+                                self.state.doc.remove_attribute(rid, "checked");
+                            }
+                        }
+                        self.state.doc.set_attribute(nid, "checked", "");
+                        self.dirty_paint = true;
+                        let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                    } else if control_kind == Some(2) {
+                        let opts: Vec<NodeId> = self
+                            .state
+                            .doc
+                            .node(nid)
+                            .children
+                            .iter()
+                            .copied()
+                            .filter(|&cid| {
+                                matches!(&self.state.doc.node(cid).kind, NodeKind::Element(el) if el.tag == "option")
+                            })
+                            .collect();
+                        if !opts.is_empty() {
+                            let cur_val = self
+                                .state
+                                .doc
+                                .get_attribute(nid, "value")
+                                .map(str::to_string);
+                            let mut cur_idx = opts
+                                .iter()
+                                .position(|&cid| {
+                                    self.state.doc.get_attribute(cid, "selected").is_some()
+                                        || cur_val.as_deref()
+                                            == Some(option_value(&self.state.doc, cid).as_str())
+                                })
+                                .unwrap_or(0);
+                            cur_idx = (cur_idx + 1) % opts.len();
+                            for (idx, &cid) in opts.iter().enumerate() {
+                                if idx == cur_idx {
+                                    self.state.doc.set_attribute(cid, "selected", "");
+                                } else {
+                                    self.state.doc.remove_attribute(cid, "selected");
+                                }
+                            }
+                            let next_val = option_value(&self.state.doc, opts[cur_idx]);
+                            self.state.doc.set_attribute(nid, "value", &next_val);
+                            self.dirty_paint = true;
+                            let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                        }
                     } else if let NodeKind::Element(el) = &self.state.doc.node(nid).kind
                         && (el.tag == "input" || el.tag == "textarea")
                     {
@@ -947,11 +1057,8 @@ impl BaneLitApp {
         find_rec(&tree, role, label)
     }
 
-    pub fn click_by_role_and_label(&mut self, role: &str, label: &str) -> bool {
+    pub fn click_node(&mut self, nid: NodeId) -> bool {
         self.render_if_needed();
-        let Some(nid) = self.find_by_role_and_label(role, label) else {
-            return false;
-        };
         let Some(root) = &self.layout else {
             return false;
         };
@@ -970,6 +1077,14 @@ impl BaneLitApp {
         self.handle_event(UiEvent::MouseUp { x: cx, y: cy });
         self.render_if_needed();
         true
+    }
+
+    pub fn click_by_role_and_label(&mut self, role: &str, label: &str) -> bool {
+        self.render_if_needed();
+        let Some(nid) = self.find_by_role_and_label(role, label) else {
+            return false;
+        };
+        self.click_node(nid)
     }
 
     pub fn type_by_role_and_label(&mut self, role: &str, label: &str, text: &str) -> bool {

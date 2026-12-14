@@ -135,6 +135,37 @@ fn emit_box(
     let h = scale_px(b.height, scale);
 
     if visible && let Some(st) = style {
+        if let Some(sh) = st.box_shadow
+            && sh.color.a > 0
+        {
+            let sx = x + scale_px(sh.x - sh.spread, scale);
+            let sy = y + scale_px(sh.y - sh.spread, scale);
+            let sw = (w + scale_px(sh.spread.mul_int(2), scale)).max(0);
+            let sh_h = (h + scale_px(sh.spread.mul_int(2), scale)).max(0);
+            let blur_px = scale_px(sh.blur, scale).max(0);
+            if blur_px > 0 {
+                let outer_alpha = ((sh.color.a as u16) / 3) as u8;
+                dl.items.push(DisplayItem::FillRect {
+                    x: sx - blur_px / 2,
+                    y: sy - blur_px / 2,
+                    w: sw + blur_px,
+                    h: sh_h + blur_px,
+                    color: apply_opacity(
+                        Color::rgba(sh.color.r, sh.color.g, sh.color.b, outer_alpha),
+                        opacity,
+                    ),
+                    radius: scale_px(st.border_radius, scale),
+                });
+            }
+            dl.items.push(DisplayItem::FillRect {
+                x: sx,
+                y: sy,
+                w: sw,
+                h: sh_h,
+                color: apply_opacity(sh.color, opacity),
+                radius: scale_px(st.border_radius, scale),
+            });
+        }
         if st.background_color.a > 0 {
             dl.items.push(DisplayItem::FillRect {
                 x,
@@ -204,8 +235,13 @@ fn emit_box(
                 h: dh,
                 image,
             });
-        } else if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("checkbox")
+        } else if el.tag == "input"
+            && matches!(
+                el.attrs.get("type").map(String::as_str),
+                Some("checkbox" | "radio")
+            )
         {
+            let is_radio = el.attrs.get("type").map(String::as_str) == Some("radio");
             let checked = el.attrs.contains_key("checked");
             let bg = if checked {
                 Color::rgba(37, 99, 235, 255)
@@ -213,13 +249,18 @@ fn emit_box(
                 Color::rgba(255, 255, 255, 255)
             };
             let bw = scale_px(Fx::ONE, scale).max(1);
+            let rad = if is_radio {
+                dw.min(dh) / 2
+            } else {
+                scale_px(Fx::from_int(3), scale)
+            };
             dl.items.push(DisplayItem::FillRect {
                 x: dx,
                 y: dy,
                 w: dw,
                 h: dh,
                 color: apply_opacity(bg, opacity),
-                radius: scale_px(Fx::from_int(3), scale),
+                radius: rad,
             });
             dl.items.push(DisplayItem::StrokeBorder {
                 x: dx,
@@ -244,9 +285,60 @@ fn emit_box(
                     w: (dw - pad * 2).max(2),
                     h: (dh - pad * 2).max(2),
                     color: apply_opacity(Color::rgba(255, 255, 255, 255), opacity),
-                    radius: 1,
+                    radius: if is_radio { (dw - pad * 2) / 2 } else { 1 },
                 });
             }
+        } else if el.tag == "select" {
+            let bw = scale_px(Fx::ONE, scale).max(1);
+            let rad = scale_px(Fx::from_int(4), scale);
+            dl.items.push(DisplayItem::FillRect {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                color: apply_opacity(Color::rgba(255, 255, 255, 255), opacity),
+                radius: rad,
+            });
+            dl.items.push(DisplayItem::StrokeBorder {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                widths: Edges::all(bw),
+                color: apply_opacity(Color::rgba(148, 163, 184, 255), opacity),
+            });
+            let sel_label = select_display_label(d, nid);
+            let fs = style
+                .map(|s| s.font_size)
+                .unwrap_or_else(|| Fx::from_int(14));
+            let fs_scaled = if scale == Fx::ONE {
+                fs
+            } else {
+                fs.mul_fx(scale)
+            };
+            let text_col = style
+                .map(|s| s.color)
+                .unwrap_or_else(|| Color::rgba(15, 23, 42, 255));
+            let pad_x = scale_px(Fx::from_int(8), scale);
+            let pad_y = ((dh - fs_scaled.to_int_round()) / 2).max(2);
+            if !sel_label.is_empty() {
+                dl.items.push(DisplayItem::DrawText {
+                    x: dx + pad_x,
+                    y: dy + pad_y,
+                    text: sel_label,
+                    font_size: fs_scaled,
+                    color: apply_opacity(text_col, opacity),
+                    rtl: false,
+                });
+            }
+            dl.items.push(DisplayItem::DrawText {
+                x: (dx + dw - pad_x - scale_px(Fx::from_int(10), scale)).max(dx),
+                y: dy + pad_y,
+                text: "v".to_string(),
+                font_size: fs_scaled,
+                color: apply_opacity(Color::rgba(100, 116, 139, 255), opacity),
+                rtl: false,
+            });
         } else if el.tag == "svg" {
             let scene = extract_svg_scene(
                 d,
@@ -308,11 +400,21 @@ fn emit_box(
         }
     }
 
-    for child in &b.children {
+    let mut order: Vec<(i32, usize)> = b
+        .children
+        .iter()
+        .enumerate()
+        .map(|(idx, ch)| {
+            let z = ch.node.map(|n| styles[n.0].z_index).unwrap_or(0);
+            (z, idx)
+        })
+        .collect();
+    order.sort_by_key(|&(z, idx)| (z, idx));
+    for (_, idx) in order {
         emit_box(
             doc,
             styles,
-            child,
+            &b.children[idx],
             child_scroll_y,
             scroll_offsets,
             scale,
@@ -323,6 +425,35 @@ fn emit_box(
     if clipped {
         dl.items.push(DisplayItem::PopClip);
     }
+}
+
+fn select_display_label(
+    doc: &banelit_core::dom::Document,
+    select_id: banelit_core::dom::NodeId,
+) -> String {
+    let cur_val = doc.get_attribute(select_id, "value");
+    let mut first_label = None;
+    for &cid in &doc.node(select_id).children {
+        if let NodeKind::Element(opt) = &doc.node(cid).kind
+            && opt.tag == "option"
+        {
+            let mut label = String::new();
+            for &tc in &doc.node(cid).children {
+                if let NodeKind::Text(t) = &doc.node(tc).kind {
+                    label.push_str(t);
+                }
+            }
+            let opt_val = opt.attrs.get("value").map(String::as_str).unwrap_or(&label);
+            if first_label.is_none() {
+                first_label = Some(label.clone());
+            }
+            if cur_val.map(|v| v == opt_val).unwrap_or(false) || opt.attrs.contains_key("selected")
+            {
+                return label;
+            }
+        }
+    }
+    first_label.unwrap_or_default()
 }
 
 pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont) {

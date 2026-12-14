@@ -1,6 +1,6 @@
 use banelit_core::css::{
-    AlignItems, BoxSizing, ComputedStyle, Direction, Display, Edges, FlexDirection, FontWeight,
-    GridTrack, JustifyContent, MarginValue, SizeValue, TextAlign,
+    AlignItems, BoxSizing, ComputedStyle, Direction, Display, Edges, FlexDirection, FlexWrap,
+    FontWeight, GridTrack, JustifyContent, MarginValue, Position, SizeValue, TextAlign,
 };
 use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::fx::Fx;
@@ -219,7 +219,8 @@ fn layout_node(
     };
 
     let is_replaced = matches!(label.as_str(), "img" | "svg");
-    let is_checkbox = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("checkbox"));
+    let is_check_or_radio = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && matches!(el.attrs.get("type").map(String::as_str), Some("checkbox" | "radio")));
+    let is_select = label == "select";
 
     let padding = style.padding;
     let border = style.border_width;
@@ -240,8 +241,13 @@ fn layout_node(
                     .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(vw, _)| vw))
                     .unwrap_or_else(|| Fx::from_int(100));
                 Some(w + style.h_pad_border())
-            } else if is_checkbox {
+            } else if is_check_or_radio {
                 Some(Fx::from_int(16) + style.h_pad_border())
+            } else if is_select {
+                Some(Fx::from_int(140) + style.h_pad_border())
+            } else if style.display == Display::InlineBlock {
+                let iw = intrinsic_width(doc, styles, node_id, measurer) + style.h_pad_border();
+                Some(iw.min(avail_w))
             } else {
                 None
             }
@@ -296,8 +302,10 @@ fn layout_node(
                     .or_else(|| parse_svg_viewbox_size(doc, node_id).map(|(_, vh)| vh))
                     .unwrap_or_else(|| Fx::from_int(100));
                 Some(h + style.v_pad_border())
-            } else if is_checkbox {
+            } else if is_check_or_radio {
                 Some(Fx::from_int(16) + style.v_pad_border())
+            } else if is_select {
+                Some(Fx::from_int(28) + style.v_pad_border())
             } else {
                 None
             }
@@ -345,7 +353,53 @@ fn layout_node(
     let raw_h = spec_h.unwrap_or_else(|| content_h + style.v_pad_border());
     let border_h = clamp_size(raw_h, min_h, max_h);
 
-    Some(LayoutBox {
+    // Lay out out-of-flow (position: absolute | fixed) direct children
+    let mut children = children;
+    for &cid in &doc.node(node_id).children {
+        let cst = &styles[cid.0];
+        if cst.display == Display::None
+            || !matches!(cst.position, Position::Absolute | Position::Fixed)
+        {
+            continue;
+        }
+        let (cb_x, cb_y, cb_w, cb_h) = if cst.position == Position::Fixed {
+            (Fx::ZERO, Fx::ZERO, avail_w, avail_h.unwrap_or(border_h))
+        } else {
+            (cx, cy, cw, (border_h - style.v_pad_border()).max(Fx::ZERO))
+        };
+        if let Some(mut ab) = layout_node(
+            doc,
+            styles,
+            cid,
+            cb_x,
+            cb_y,
+            cb_w,
+            Some(cb_h),
+            None,
+            None,
+            measurer,
+        ) {
+            let target_x = if let Some(l) = cst.left.and_then(|v| resolve_size(v, Some(cb_w))) {
+                cb_x + l
+            } else if let Some(r) = cst.right.and_then(|v| resolve_size(v, Some(cb_w))) {
+                cb_x + cb_w - r - ab.width
+            } else {
+                ab.x
+            };
+            let target_y = if let Some(t) = cst.top.and_then(|v| resolve_size(v, Some(cb_h))) {
+                cb_y + t
+            } else if let Some(b_off) = cst.bottom.and_then(|v| resolve_size(v, Some(cb_h))) {
+                cb_y + cb_h - b_off - ab.height
+            } else {
+                ab.y
+            };
+            let (dx, dy) = (target_x - ab.x, target_y - ab.y);
+            shift_box(&mut ab, dx, dy);
+            children.push(ab);
+        }
+    }
+
+    let mut out_box = LayoutBox {
         node: Some(node_id),
         label,
         kind,
@@ -358,7 +412,48 @@ fn layout_node(
         margin,
         lines,
         children,
-    })
+    };
+
+    if style.position == Position::Relative {
+        let dx = style
+            .left
+            .and_then(|v| resolve_size(v, Some(avail_w)))
+            .or_else(|| {
+                style
+                    .right
+                    .and_then(|v| resolve_size(v, Some(avail_w)).map(|r| -r))
+            })
+            .unwrap_or(Fx::ZERO);
+        let dy = style
+            .top
+            .and_then(|v| resolve_size(v, avail_h))
+            .or_else(|| {
+                style
+                    .bottom
+                    .and_then(|v| resolve_size(v, avail_h).map(|b| -b))
+            })
+            .unwrap_or(Fx::ZERO);
+        if dx != Fx::ZERO || dy != Fx::ZERO {
+            shift_box(&mut out_box, dx, dy);
+        }
+    }
+
+    Some(out_box)
+}
+
+fn shift_box(b: &mut LayoutBox, dx: Fx, dy: Fx) {
+    b.x += dx;
+    b.y += dy;
+    for line in &mut b.lines {
+        line.y += dy;
+        for run in &mut line.runs {
+            run.x += dx;
+            run.y += dy;
+        }
+    }
+    for ch in &mut b.children {
+        shift_box(ch, dx, dy);
+    }
 }
 
 fn to_border_box_w_style(w: Fx, style: &ComputedStyle) -> Fx {
@@ -640,7 +735,10 @@ fn layout_block_children(
     let visible: Vec<NodeId> = raw_children
         .iter()
         .copied()
-        .filter(|&id| styles[id.0].display != Display::None)
+        .filter(|&id| {
+            styles[id.0].display != Display::None
+                && !matches!(styles[id.0].position, Position::Absolute | Position::Fixed)
+        })
         .collect();
 
     if visible.is_empty() {
@@ -701,6 +799,32 @@ fn layout_block_children(
                 cur_y += h;
                 prev_mb = Fx::ZERO;
             }
+        } else if styles[visible[i].0].display == Display::InlineBlock {
+            let mut row_x = cx;
+            let mut row_h = Fx::ZERO;
+            while i < visible.len() && styles[visible[i].0].display == Display::InlineBlock {
+                let child_id = visible[i];
+                i += 1;
+                if let Some(mut child_box) = layout_node(
+                    doc, styles, child_id, row_x, cur_y, cw, ch_hint, None, None, measurer,
+                ) {
+                    let full_w = child_box.width + child_box.margin.left + child_box.margin.right;
+                    if row_x > cx && row_x + full_w > cx + cw {
+                        cur_y += row_h;
+                        row_x = cx;
+                        row_h = Fx::ZERO;
+                        let dx = row_x - (child_box.x - child_box.margin.left);
+                        let dy = cur_y - (child_box.y - child_box.margin.top);
+                        shift_box(&mut child_box, dx, dy);
+                    }
+                    row_x += full_w;
+                    row_h = row_h
+                        .max(child_box.height + child_box.margin.top + child_box.margin.bottom);
+                    boxes.push(child_box);
+                }
+            }
+            cur_y += row_h;
+            prev_mb = Fx::ZERO;
         } else {
             let child_id = visible[i];
             i += 1;
@@ -742,6 +866,7 @@ fn layout_flex(
         .copied()
         .filter(|&id| {
             styles[id.0].display != Display::None
+                && !matches!(styles[id.0].position, Position::Absolute | Position::Fixed)
                 && match &doc.node(id).kind {
                     NodeKind::Text(t) => !t.trim().is_empty(),
                     _ => true,
@@ -832,6 +957,56 @@ fn layout_flex(
             margin_cross_start: m_cs,
             margin_cross_end: m_ce,
         });
+    }
+
+    if is_row && container_style.flex_wrap == FlexWrap::Wrap {
+        let mut out = Vec::with_capacity(flex_items.len());
+        let mut line_y = cy;
+        let mut idx = 0usize;
+        while idx < flex_items.len() {
+            let mut line_x = Fx::ZERO;
+            let mut line_h = Fx::ZERO;
+            let start = idx;
+            while idx < flex_items.len() {
+                let it = &flex_items[idx];
+                let need = it.base_main + it.margin_main_start + it.margin_main_end;
+                let extra_gap = if idx > start { gap } else { Fx::ZERO };
+                if idx > start && line_x + extra_gap + need > cw {
+                    break;
+                }
+                line_x += extra_gap + need;
+                idx += 1;
+            }
+            let mut cur_x = cx;
+            for (li, it) in flex_items[start..idx].iter().enumerate() {
+                if li > 0 {
+                    cur_x += gap;
+                }
+                let b = layout_node(
+                    doc,
+                    styles,
+                    it.id,
+                    cur_x,
+                    line_y,
+                    cw,
+                    ch_hint,
+                    Some(it.base_main),
+                    None,
+                    measurer,
+                )
+                .expect("filtered none");
+                cur_x += b.width + it.margin_main_start + it.margin_main_end;
+                line_h = line_h.max(b.height + it.margin_cross_start + it.margin_cross_end);
+                out.push(b);
+            }
+            line_y += line_h + gap;
+        }
+        let total_h = if out.is_empty() {
+            Fx::ZERO
+        } else {
+            (line_y - cy - gap).max(Fx::ZERO)
+        };
+        return (out, total_h);
     }
 
     let total_gap = gap.mul_int((flex_items.len() as i32 - 1).max(0));
@@ -985,10 +1160,30 @@ fn intrinsic_width(
             let st = &styles[id.0];
             measurer.measure_text(t.trim(), st.font_size, st.font_weight)
         }
-        NodeKind::Element(_) => {
+        NodeKind::Element(el) => {
+            if el.tag == "input"
+                && matches!(
+                    el.attrs.get("type").map(String::as_str),
+                    Some("checkbox" | "radio")
+                )
+            {
+                return Fx::from_int(16);
+            }
+            if el.tag == "select" {
+                return Fx::from_int(140);
+            }
+            let children = &doc.node(id).children;
             let mut sum = Fx::ZERO;
-            for &c in &doc.node(id).children {
-                sum += intrinsic_width(doc, styles, c, measurer);
+            let mut count = 0i32;
+            for &c in children {
+                let w = intrinsic_width(doc, styles, c, measurer);
+                if w > Fx::ZERO {
+                    sum += w + styles[c.0].h_pad_border();
+                    count += 1;
+                }
+            }
+            if styles[id.0].display == Display::Flex && count > 1 {
+                sum += styles[id.0].gap.mul_int(count - 1);
             }
             sum
         }

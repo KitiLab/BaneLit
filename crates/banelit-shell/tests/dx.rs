@@ -83,7 +83,6 @@ fn ime_preedit_and_commit_updates_focused_input() {
 #[test]
 fn checkbox_label_for_border_bottom_and_text_decoration() {
     use banelit_core::host::NativeHost;
-    use banelit_shell::UiEvent;
 
     let html = r#"<!DOCTYPE html>
 <html><head><style>
@@ -126,4 +125,61 @@ fn checkbox_label_for_border_bottom_and_text_decoration() {
         _ => panic!("expected text"),
     }
     let _ = std::fs::remove_file(&storage);
+}
+
+#[test]
+fn todomvc_add_complete_filter_and_delete() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/todo/index.html");
+    let badge_text = |a: &BaneLitApp| -> String {
+        let id = a.state.doc.get_element_by_id("count-badge").unwrap();
+        let tid = a.state.doc.node(id).children[0];
+        match &a.state.doc.node(tid).kind {
+            banelit_core::dom::NodeKind::Text(t) => t.clone(),
+            _ => String::new(),
+        }
+    };
+    assert_eq!(badge_text(&app), "1 left");
+
+    // 1. Add item "Buy milk"
+    assert!(app.click_by_role_and_label("textbox", "New task"));
+    for ch in "Buy milk".chars() {
+        app.handle_event(UiEvent::KeyChar { ch });
+    }
+    assert!(app.click_by_role_and_label("button", "Add"));
+    assert_eq!(badge_text(&app), "2 left");
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
+
+    // 2. Complete item #2 ("Write docs")
+    let chk2 = app.state.doc.get_element_by_id("chk-2").unwrap();
+    assert!(app.click_node(chk2));
+    assert_eq!(badge_text(&app), "1 left");
+
+    // 3. Filter: Active -> only lbl-3 visible; Completed -> lbl-1 & lbl-2; All -> all 3
+    let f_act = app.state.doc.get_element_by_id("f-active").unwrap();
+    assert!(app.click_node(f_act));
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
+    assert!(app.state.doc.get_element_by_id("lbl-1").is_none());
+
+    let f_done = app.state.doc.get_element_by_id("f-done").unwrap();
+    assert!(app.click_node(f_done));
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_none());
+    assert!(app.state.doc.get_element_by_id("lbl-1").is_some());
+    assert!(app.state.doc.get_element_by_id("lbl-2").is_some());
+
+    let f_all = app.state.doc.get_element_by_id("f-all").unwrap();
+    assert!(app.click_node(f_all));
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_some());
+
+    // 4. Cycle <select> sort order
+    let sel = app.state.doc.get_element_by_id("sort-select").unwrap();
+    assert!(app.click_node(sel));
+    assert_eq!(app.state.doc.get_attribute(sel, "value"), Some("desc"));
+
+    // 5. Delete item #3 ("Buy milk")
+    let del3 = app.state.doc.get_element_by_id("del-3").unwrap();
+    assert!(app.click_node(del3));
+    assert!(app.state.doc.get_element_by_id("lbl-3").is_none());
+    assert_eq!(badge_text(&app), "0 left");
 }

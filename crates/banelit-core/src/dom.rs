@@ -212,10 +212,21 @@ impl Document {
     }
 
     pub fn get_element_by_id(&self, target_id: &str) -> Option<NodeId> {
-        self.nodes.iter().find_map(|n| match &n.kind {
-            NodeKind::Element(el) if el.id.as_deref() == Some(target_id) => Some(n.id),
-            _ => None,
-        })
+        self.find_id_in(self.root, target_id)
+    }
+
+    fn find_id_in(&self, root: NodeId, target_id: &str) -> Option<NodeId> {
+        if let NodeKind::Element(el) = &self.nodes[root.0].kind
+            && el.id.as_deref() == Some(target_id)
+        {
+            return Some(root);
+        }
+        for &c in &self.nodes[root.0].children {
+            if let Some(found) = self.find_id_in(c, target_id) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     pub fn body(&self) -> Option<NodeId> {
@@ -255,6 +266,74 @@ impl Document {
         let children = self.nodes[node.0].children.clone();
         for c in children {
             self.mark_subtree_style_dirty(c);
+        }
+    }
+
+    pub fn clear_children(&mut self, parent: NodeId) {
+        let old = std::mem::take(&mut self.nodes[parent.0].children);
+        for c in old {
+            self.nodes[c.0].parent = None;
+        }
+        self.mark_dirty(parent, DirtyFlags::ALL);
+    }
+
+    pub fn serialize_inner_html(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        for &c in &self.nodes[id.0].children {
+            self.serialize_node(c, &mut out);
+        }
+        out
+    }
+
+    fn serialize_node(&self, id: NodeId, out: &mut String) {
+        match &self.nodes[id.0].kind {
+            NodeKind::Document => {}
+            NodeKind::Text(t) => {
+                for ch in t.chars() {
+                    match ch {
+                        '<' => out.push_str("&lt;"),
+                        '>' => out.push_str("&gt;"),
+                        '&' => out.push_str("&amp;"),
+                        _ => out.push(ch),
+                    }
+                }
+            }
+            NodeKind::Element(el) => {
+                out.push('<');
+                out.push_str(&el.tag);
+                if let Some(eid) = &el.id {
+                    out.push_str(&format!(" id=\"{eid}\""));
+                }
+                if !el.classes.is_empty() {
+                    out.push_str(&format!(" class=\"{}\"", el.classes.join(" ")));
+                }
+                for (k, v) in &el.attrs {
+                    out.push(' ');
+                    out.push_str(k);
+                    out.push_str("=\"");
+                    for ch in v.chars() {
+                        match ch {
+                            '"' => out.push_str("&quot;"),
+                            '&' => out.push_str("&amp;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            _ => out.push(ch),
+                        }
+                    }
+                    out.push('"');
+                }
+                if matches!(el.tag.as_str(), "br" | "input" | "img") {
+                    out.push_str(" />");
+                } else {
+                    out.push('>');
+                    for &c in &self.nodes[id.0].children {
+                        self.serialize_node(c, out);
+                    }
+                    out.push_str("</");
+                    out.push_str(&el.tag);
+                    out.push('>');
+                }
+            }
         }
     }
 

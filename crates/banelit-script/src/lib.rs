@@ -4,8 +4,17 @@ use std::path::{Path, PathBuf};
 
 use banelit_core::dom::{Document, NodeId, NodeKind};
 use banelit_core::host::Host;
+use banelit_core::html::parse_html_fragment;
 use banelit_core::permissions::{Permission, PermissionDecision, PermissionPolicy};
 use rquickjs::{Context, Function, Runtime};
+
+#[derive(Debug, Clone)]
+pub struct TimerEntry {
+    pub id: u32,
+    pub cb_id: usize,
+    pub fire_at_ms: u64,
+    pub interval_ms: Option<u64>,
+}
 
 /// Mutable host/DOM state exposed to the JS engine during synchronous script execution.
 pub struct ScriptState {
@@ -16,6 +25,8 @@ pub struct ScriptState {
     pub permissions: PermissionPolicy,
     pub scroll_offsets: BTreeMap<NodeId, i32>,
     pub listeners: BTreeMap<(usize, String), Vec<usize>>,
+    pub timers: Vec<TimerEntry>,
+    pub next_timer_id: u32,
 }
 
 impl ScriptState {
@@ -29,6 +40,8 @@ impl ScriptState {
             permissions: PermissionPolicy::standard_app(),
             scroll_offsets: BTreeMap::new(),
             listeners: BTreeMap::new(),
+            timers: Vec::new(),
+            next_timer_id: 1,
         }
     }
 
@@ -97,6 +110,7 @@ pub trait JsEngine {
         event_type: &str,
         state: &mut ScriptState,
     ) -> Result<(), String>;
+    fn pump_timers(&mut self, state: &mut ScriptState) -> Result<bool, String>;
 }
 
 thread_local! {
@@ -272,6 +286,61 @@ impl QuickJsEngine {
                         }
                         _ => false,
                     })
+                })?,
+            )?;
+            g.set(
+                "__bl_get_inner_html",
+                Function::new(ctx.clone(), |id: i32| -> String {
+                    if id < 0 {
+                        return String::new();
+                    }
+                    with_state(|st| st.doc.serialize_inner_html(NodeId(id as usize)))
+                })?,
+            )?;
+            g.set(
+                "__bl_set_inner_html",
+                Function::new(ctx.clone(), |id: i32, html: String| -> String {
+                    if id < 0 {
+                        return "invalid node id".into();
+                    }
+                    with_state(|st| {
+                        match parse_html_fragment(
+                            "innerHTML",
+                            &html,
+                            &mut st.doc,
+                            NodeId(id as usize),
+                        ) {
+                            Ok(()) => String::new(),
+                            Err(d) => d.to_string(),
+                        }
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_set_timer",
+                Function::new(
+                    ctx.clone(),
+                    |cb_id: usize, delay_ms: i32, repeat: bool| -> u32 {
+                        with_state(|st| {
+                            let id = st.next_timer_id;
+                            st.next_timer_id = st.next_timer_id.wrapping_add(1).max(1);
+                            let d = delay_ms.max(0) as u64;
+                            let fire_at_ms = st.host.now_ms().saturating_add(d);
+                            st.timers.push(TimerEntry {
+                                id,
+                                cb_id,
+                                fire_at_ms,
+                                interval_ms: if repeat { Some(d.max(1)) } else { None },
+                            });
+                            id
+                        })
+                    },
+                )?,
+            )?;
+            g.set(
+                "__bl_clear_timer",
+                Function::new(ctx.clone(), |id: u32| {
+                    with_state(|st| st.timers.retain(|t| t.id != id));
                 })?,
             )?;
             g.set(
@@ -476,12 +545,25 @@ impl QuickJsEngine {
     }
 }
 
+impl QuickJsEngine {
+    fn drain_jobs(&self) {
+        while self._rt.is_job_pending() {
+            if self._rt.execute_pending_job().is_err() {
+                break;
+            }
+        }
+    }
+}
+
 impl JsEngine for QuickJsEngine {
     fn eval(&mut self, code: &str, state: &mut ScriptState) -> Result<(), String> {
         let _guard = enter_state(state);
-        self.ctx
+        let res = self
+            .ctx
             .with(|ctx| ctx.eval::<(), _>(code))
-            .map_err(|e| format!("js error: {e}"))
+            .map_err(|e| format!("js error: {e}"));
+        self.drain_jobs();
+        res
     }
 
     fn dispatch_event(
@@ -505,7 +587,39 @@ impl JsEngine for QuickJsEngine {
                 .with(|ctx| ctx.eval::<(), _>(call.as_str()))
                 .map_err(|e| format!("js event error: {e}"))?;
         }
+        self.drain_jobs();
         Ok(())
+    }
+
+    fn pump_timers(&mut self, state: &mut ScriptState) -> Result<bool, String> {
+        let now = state.host.now_ms();
+        let mut due = Vec::new();
+        let mut i = 0;
+        while i < state.timers.len() {
+            if state.timers[i].fire_at_ms <= now {
+                let mut t = state.timers.remove(i);
+                due.push(t.cb_id);
+                if let Some(iv) = t.interval_ms {
+                    t.fire_at_ms = now.saturating_add(iv);
+                    state.timers.push(t);
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let had_jobs = self._rt.is_job_pending();
+        if due.is_empty() && !had_jobs {
+            return Ok(false);
+        }
+        let _guard = enter_state(state);
+        for cb_id in due {
+            let call = format!("__bl_invoke_cb({cb_id});");
+            self.ctx
+                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+                .map_err(|e| format!("js timer error: {e}"))?;
+        }
+        self.drain_jobs();
+        Ok(true)
     }
 }
 
@@ -545,8 +659,23 @@ function __bl_wrap(id) {
     _id: id,
     get textContent() { return __bl_get_text(this._id); },
     set textContent(v) { __bl_set_text(this._id, String(v)); },
+    get innerHTML() { return __bl_get_inner_html(this._id); },
+    set innerHTML(v) {
+      const err = __bl_set_inner_html(this._id, String(v));
+      if (err) throw new Error(err);
+    },
     get value() { return __bl_get_attr(this._id, "value") || ""; },
     set value(v) { __bl_set_attr(this._id, "value", String(v)); },
+    get checked() { return __bl_get_attr(this._id, "checked") !== null; },
+    set checked(v) {
+      if (v) __bl_set_attr(this._id, "checked", "");
+      else __bl_remove_attr(this._id, "checked");
+    },
+    get disabled() { return __bl_get_attr(this._id, "disabled") !== null; },
+    set disabled(v) {
+      if (v) __bl_set_attr(this._id, "disabled", "");
+      else __bl_remove_attr(this._id, "disabled");
+    },
     get scrollTop() { return __bl_get_scroll_top(this._id); },
     set scrollTop(v) { __bl_set_scroll_top(this._id, Number(v) | 0); },
     getAttribute(k) { return __bl_get_attr(this._id, String(k)); },
@@ -571,6 +700,25 @@ function __bl_invoke(cbId, nodeId, type) {
   const fn = __bl_cbs[cbId];
   if (fn) fn({ type: type, target: __bl_wrap(nodeId) });
 }
+function __bl_invoke_cb(cbId) {
+  const fn = __bl_cbs[cbId];
+  if (fn) fn();
+}
+function setTimeout(fn, ms) {
+  const idx = __bl_cbs.length;
+  __bl_cbs.push(fn);
+  return __bl_set_timer(idx, Number(ms) | 0, false);
+}
+function setInterval(fn, ms) {
+  const idx = __bl_cbs.length;
+  __bl_cbs.push(fn);
+  return __bl_set_timer(idx, Math.max(1, Number(ms) | 0), true);
+}
+function clearTimeout(id) { __bl_clear_timer(Number(id) | 0); }
+function clearInterval(id) { __bl_clear_timer(Number(id) | 0); }
+function queueMicrotask(fn) { Promise.resolve().then(fn); }
+function requestAnimationFrame(fn) { return setTimeout(() => fn(Date.now()), 16); }
+function cancelAnimationFrame(id) { clearTimeout(id); }
 const document = {
   getElementById(id) { return __bl_wrap(__bl_get_by_id(String(id))); },
   querySelector(sel) { return __bl_wrap(__bl_query(String(sel))); },
@@ -769,6 +917,86 @@ mod tests {
             collect_text(&state.doc, out),
             "permission denied|permission denied|permission denied"
         );
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn inner_html_works_and_fails_loudly_on_unsupported_input() {
+        let doc = parse_html(
+            "ih.html",
+            "<html><body><div id=\"box\"></div><div id=\"err\"></div></body></html>",
+        )
+        .unwrap();
+        let tmp = std::env::temp_dir().join("banelit_innerhtml_test.tsv");
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const b = document.getElementById("box");
+            b.innerHTML = "<span class=\"tag\">ok</span>";
+            const got = b.innerHTML;
+            let caught = "";
+            try {
+                b.innerHTML = "<marquee>bad</marquee>";
+            } catch (e) {
+                caught = String(e);
+            }
+            let caughtScript = "";
+            try {
+                b.innerHTML = "<script>alert(1)</script>";
+            } catch (e) {
+                caughtScript = String(e);
+            }
+            document.getElementById("err").textContent = [
+                got.includes("ok"),
+                caught.includes("unsupported HTML element"),
+                caughtScript.includes("not allowed inside `innerHTML`")
+            ].join("|");
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let err = state.doc.get_element_by_id("err").unwrap();
+        assert_eq!(collect_text(&state.doc, err), "true|true|true");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn timers_and_promises_run_asynchronously() {
+        use banelit_core::host::{HostEvent, ReplayHost};
+        let doc = parse_html("t.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_timer_test.tsv");
+        let events = vec![
+            HostEvent::ReadFile(Err("missing".into())),
+            HostEvent::NowMs(100), // setTimeout t1
+            HostEvent::NowMs(100), // setTimeout t2 (cleared)
+            HostEvent::NowMs(105), // pump_timers @ 105 (too early for 110)
+            HostEvent::NowMs(115), // pump_timers @ 115 (fires t1)
+        ];
+        let mut state = ScriptState::new(doc, Box::new(ReplayHost::new(events)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const log = [];
+            Promise.resolve("p").then(v => log.push(v));
+            queueMicrotask(() => log.push("m"));
+            setTimeout(() => {
+                log.push("t1");
+                document.getElementById("out").textContent = log.join(",");
+            }, 10);
+            const t2 = setTimeout(() => log.push("t2"), 10);
+            clearTimeout(t2);
+            document.getElementById("out").textContent = log.join(",");
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        // Microtasks drained at end of eval; timer not fired yet
+        assert_eq!(collect_text(&state.doc, out), "");
+        assert!(!js.pump_timers(&mut state).unwrap());
+        assert!(js.pump_timers(&mut state).unwrap());
+        assert_eq!(collect_text(&state.doc, out), "p,m,t1");
         let _ = std::fs::remove_file(&tmp);
     }
 }

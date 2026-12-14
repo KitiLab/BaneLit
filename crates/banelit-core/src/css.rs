@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use banelit_diag::{Diagnostic, Result};
 
@@ -10,12 +10,38 @@ pub enum Display {
     #[default]
     Block,
     Inline,
+    InlineBlock,
     Flex,
     Grid,
     None,
     Table,
     TableRow,
     TableCell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FlexWrap {
+    #[default]
+    NoWrap,
+    Wrap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Position {
+    #[default]
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxShadow {
+    pub x: Fx,
+    pub y: Fx,
+    pub blur: Fx,
+    pub spread: Fx,
+    pub color: Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +185,7 @@ pub struct ComputedStyle {
     pub border_color: Color,
     pub border_style: BorderStyle,
     pub flex_direction: FlexDirection,
+    pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
     pub flex_grow: Fx,
@@ -166,6 +193,14 @@ pub struct ComputedStyle {
     pub flex_basis: SizeValue,
     pub gap: Fx,
     pub grid_template_columns: Vec<GridTrack>,
+    pub position: Position,
+    pub top: Option<SizeValue>,
+    pub right: Option<SizeValue>,
+    pub bottom: Option<SizeValue>,
+    pub left: Option<SizeValue>,
+    pub z_index: i32,
+    pub box_shadow: Option<BoxShadow>,
+    pub vars: BTreeMap<String, String>,
     pub overflow: Overflow,
     pub visibility: Visibility,
     pub background_color: Color,
@@ -197,6 +232,7 @@ impl Default for ComputedStyle {
             border_color: Color::BLACK,
             border_style: BorderStyle::None,
             flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::Stretch,
             flex_grow: Fx::ZERO,
@@ -204,6 +240,14 @@ impl Default for ComputedStyle {
             flex_basis: SizeValue::Auto,
             gap: Fx::ZERO,
             grid_template_columns: Vec::new(),
+            position: Position::Static,
+            top: None,
+            right: None,
+            bottom: None,
+            left: None,
+            z_index: 0,
+            box_shadow: None,
+            vars: BTreeMap::new(),
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
             background_color: Color::TRANSPARENT,
@@ -301,6 +345,7 @@ pub enum Decl {
     BorderColor(Color),
     BorderStyle(BorderStyle),
     FlexDirection(FlexDirection),
+    FlexWrap(FlexWrap),
     JustifyContent(JustifyContent),
     AlignItems(AlignItems),
     FlexGrow(Fx),
@@ -308,6 +353,15 @@ pub enum Decl {
     GridTemplateColumns(Vec<GridTrack>),
     FlexBasis(SizeValue),
     Gap(Fx),
+    Position(Position),
+    Top(Option<SizeValue>),
+    Right(Option<SizeValue>),
+    Bottom(Option<SizeValue>),
+    Left(Option<SizeValue>),
+    ZIndex(i32),
+    BoxShadow(Option<BoxShadow>),
+    CustomProp(String, String),
+    PendingVar(String, String),
     Overflow(Overflow),
     Visibility(Visibility),
     BackgroundColor(Color),
@@ -734,6 +788,163 @@ fn parse_margin_val(v: &str) -> Option<MarginValue> {
     }
 }
 
+fn is_supported_css_prop(p: &str) -> bool {
+    matches!(
+        p,
+        "display"
+            | "box-sizing"
+            | "width"
+            | "height"
+            | "min-width"
+            | "max-width"
+            | "min-height"
+            | "max-height"
+            | "margin"
+            | "margin-top"
+            | "margin-right"
+            | "margin-bottom"
+            | "margin-left"
+            | "padding"
+            | "padding-top"
+            | "padding-right"
+            | "padding-bottom"
+            | "padding-left"
+            | "border"
+            | "border-width"
+            | "border-top"
+            | "border-right"
+            | "border-bottom"
+            | "border-left"
+            | "border-top-width"
+            | "border-right-width"
+            | "border-bottom-width"
+            | "border-left-width"
+            | "border-color"
+            | "border-style"
+            | "flex-direction"
+            | "flex-wrap"
+            | "justify-content"
+            | "align-items"
+            | "flex-grow"
+            | "flex-shrink"
+            | "flex-basis"
+            | "gap"
+            | "grid-template-columns"
+            | "position"
+            | "top"
+            | "right"
+            | "bottom"
+            | "left"
+            | "z-index"
+            | "overflow"
+            | "visibility"
+            | "background"
+            | "background-color"
+            | "color"
+            | "opacity"
+            | "border-radius"
+            | "box-shadow"
+            | "font-size"
+            | "font-weight"
+            | "line-height"
+            | "text-align"
+            | "text-decoration"
+            | "direction"
+    )
+}
+
+fn parse_box_shadow(val: &str) -> Option<BoxShadow> {
+    // Split tokens respecting parentheses (e.g. rgba(0, 0, 0, 0.2))
+    let mut tokens = Vec::new();
+    let mut start = None;
+    let mut depth = 0usize;
+    for (i, ch) in val.char_indices() {
+        match ch {
+            '(' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            c if c.is_ascii_whitespace() && depth == 0 => {
+                if let Some(s) = start.take() {
+                    tokens.push(&val[s..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(s) = start {
+        tokens.push(&val[s..]);
+    }
+    if tokens.len() < 3 || tokens.len() > 5 {
+        return None;
+    }
+    let color = Color::parse(tokens.last()?)?;
+    let x = Fx::parse_px(tokens[0])?;
+    let y = Fx::parse_px(tokens[1])?;
+    let blur = if tokens.len() >= 4 {
+        Fx::parse_px(tokens[2])?
+    } else {
+        Fx::ZERO
+    };
+    let spread = if tokens.len() == 5 {
+        Fx::parse_px(tokens[3])?
+    } else {
+        Fx::ZERO
+    };
+    Some(BoxShadow {
+        x,
+        y,
+        blur,
+        spread,
+        color,
+    })
+}
+
+fn resolve_css_vars(raw: &str, vars: &BTreeMap<String, String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(pos) = rest.find("var(") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 4..];
+        let mut depth = 1usize;
+        let mut end = None;
+        for (i, ch) in after.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end?;
+        let inner = &after[..end];
+        let (name, fallback) = match inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (inner.trim(), None),
+        };
+        if let Some(val) = vars.get(name) {
+            out.push_str(val);
+        } else {
+            out.push_str(fallback?);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 fn parse_4_edges<T: Copy, F: Fn(&str) -> Option<T>>(val: &str, parse_one: F) -> Option<Edges<T>> {
     let parts: Vec<&str> = val.split_whitespace().collect();
     match parts.as_slice() {
@@ -787,11 +998,29 @@ fn parse_declaration(
         )
     };
     let p = prop.to_ascii_lowercase();
+    if p.starts_with("--") {
+        out.push(Decl::CustomProp(p, val.to_string()));
+        return Ok(());
+    }
+    if val.contains("var(") {
+        if !is_supported_css_prop(&p) {
+            return Err(Diagnostic::new(
+                file,
+                line,
+                col,
+                format!("unsupported CSS property `{prop}`"),
+                "use a supported property from docs/subset-spec.md",
+            ));
+        }
+        out.push(Decl::PendingVar(p, val.to_string()));
+        return Ok(());
+    }
     match p.as_str() {
         "display" => {
             let d = match val {
                 "block" => Display::Block,
                 "inline" => Display::Inline,
+                "inline-block" => Display::InlineBlock,
                 "flex" => Display::Flex,
                 "grid" => Display::Grid,
                 "none" => Display::None,
@@ -940,6 +1169,69 @@ fn parse_declaration(
             };
             out.push(Decl::FlexDirection(d));
         }
+        "flex-wrap" => {
+            let w = match val {
+                "nowrap" => FlexWrap::NoWrap,
+                "wrap" => FlexWrap::Wrap,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::FlexWrap(w));
+        }
+        "position" => {
+            let pos = match val {
+                "static" => Position::Static,
+                "relative" => Position::Relative,
+                "absolute" => Position::Absolute,
+                "fixed" => Position::Fixed,
+                _ => return Err(bad_val()),
+            };
+            out.push(Decl::Position(pos));
+        }
+        "top" => out.push(Decl::Top(if val == "auto" {
+            None
+        } else {
+            Some(parse_size(val).ok_or_else(bad_val)?)
+        })),
+        "right" => out.push(Decl::Right(if val == "auto" {
+            None
+        } else {
+            Some(parse_size(val).ok_or_else(bad_val)?)
+        })),
+        "bottom" => out.push(Decl::Bottom(if val == "auto" {
+            None
+        } else {
+            Some(parse_size(val).ok_or_else(bad_val)?)
+        })),
+        "left" => out.push(Decl::Left(if val == "auto" {
+            None
+        } else {
+            Some(parse_size(val).ok_or_else(bad_val)?)
+        })),
+        "z-index" => {
+            let z = if val == "auto" {
+                0
+            } else {
+                val.parse::<i32>().map_err(|_| bad_val())?
+            };
+            out.push(Decl::ZIndex(z));
+        }
+        "background" | "background-color" => {
+            let c = if val == "none" {
+                Color::TRANSPARENT
+            } else {
+                Color::parse(val).ok_or_else(bad_val)?
+            };
+            out.push(Decl::BackgroundColor(c));
+        }
+        "box-shadow" => {
+            if val == "none" {
+                out.push(Decl::BoxShadow(None));
+            } else {
+                out.push(Decl::BoxShadow(Some(
+                    parse_box_shadow(val).ok_or_else(bad_val)?,
+                )));
+            }
+        }
         "justify-content" => {
             let j = match val {
                 "flex-start" => JustifyContent::FlexStart,
@@ -986,11 +1278,6 @@ fn parse_declaration(
                 _ => return Err(bad_val()),
             };
             out.push(Decl::Visibility(v));
-        }
-        "background-color" => {
-            out.push(Decl::BackgroundColor(
-                Color::parse(val).ok_or_else(bad_val)?,
-            ));
         }
         "color" => out.push(Decl::Color(Color::parse(val).ok_or_else(bad_val)?)),
         "opacity" => {
@@ -1162,16 +1449,17 @@ fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
         text_align: parent_style.text_align,
         visibility: parent_style.visibility,
         text_decoration: parent_style.text_decoration,
+        vars: parent_style.vars.clone(),
         ..ComputedStyle::default()
     };
     match tag {
-        "head" | "style" | "script" | "title" => s.display = Display::None,
+        "head" | "style" | "script" | "title" | "option" => s.display = Display::None,
         "span" | "a" | "em" | "code" | "br" => s.display = Display::Inline,
         "strong" => {
             s.display = Display::Inline;
             s.font_weight = FontWeight::Bold;
         }
-        "button" | "input" | "textarea" | "label" => s.display = Display::Inline,
+        "button" | "input" | "textarea" | "label" | "select" => s.display = Display::Inline,
         "table" => s.display = Display::Table,
         "tr" => s.display = Display::TableRow,
         "th" | "td" => s.display = Display::TableCell,
@@ -1218,6 +1506,7 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::BorderColor(v) => style.border_color = *v,
         Decl::BorderStyle(v) => style.border_style = *v,
         Decl::FlexDirection(v) => style.flex_direction = *v,
+        Decl::FlexWrap(v) => style.flex_wrap = *v,
         Decl::JustifyContent(v) => style.justify_content = *v,
         Decl::AlignItems(v) => style.align_items = *v,
         Decl::FlexGrow(v) => style.flex_grow = *v,
@@ -1225,6 +1514,26 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::GridTemplateColumns(v) => style.grid_template_columns = v.clone(),
         Decl::FlexBasis(v) => style.flex_basis = *v,
         Decl::Gap(v) => style.gap = *v,
+        Decl::Position(v) => style.position = *v,
+        Decl::Top(v) => style.top = *v,
+        Decl::Right(v) => style.right = *v,
+        Decl::Bottom(v) => style.bottom = *v,
+        Decl::Left(v) => style.left = *v,
+        Decl::ZIndex(v) => style.z_index = *v,
+        Decl::BoxShadow(v) => style.box_shadow = *v,
+        Decl::CustomProp(k, v) => {
+            style.vars.insert(k.clone(), v.clone());
+        }
+        Decl::PendingVar(prop, raw_val) => {
+            if let Some(resolved) = resolve_css_vars(raw_val, &style.vars) {
+                let mut tmp = Vec::new();
+                if parse_declaration(prop, &resolved, "var()", 1, 1, &mut tmp).is_ok() {
+                    for d in &tmp {
+                        apply_decl(style, d);
+                    }
+                }
+            }
+        }
         Decl::Overflow(v) => style.overflow = *v,
         Decl::Visibility(v) => style.visibility = *v,
         Decl::BackgroundColor(v) => style.background_color = *v,

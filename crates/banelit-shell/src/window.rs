@@ -332,6 +332,21 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
             _ => {}
         }
     }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.pump_async()
+            && let Some(w) = &self.window
+        {
+            w.request_redraw();
+        }
+        if let Some(delay) = self.app.next_timer_delay_ms() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + std::time::Duration::from_millis(delay.max(1)),
+            ));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
 }
 
 pub fn run_window(
