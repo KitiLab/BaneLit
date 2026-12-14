@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 9 Complete (CSS `[attr]` & `:nth-child()`, Tab focus cycling, `type="password"` masking, `<link rel="stylesheet">` bundling)
+Batch 10 Complete (Web Workers, ReadableStream, FileReader)
 
 ## Done
+- **Batch 10 (Async Web APIs)**:
+  - `Worker(url)`: real OS-thread QuickJS runtime confined to app directory with `postMessage`/`onmessage`/`terminate()`.
+  - `ReadableStream` (`getReader()`, `read()`, `cancel()`, `releaseLock()`) and `FileReader` (`readAsText`, `readAsDataURL`, `readAsArrayBuffer`).
 - **Batch 9 (UI & CSS polish)**:
   - CSS selectors: `[attr]` / `[attr="val"]` and `:nth-child(even|odd|N)`.
   - Keyboard & controls: `Tab` / `Shift+Tab` focus cycling across controls, `<input type="password">` masking (`•`), and local `<link rel="stylesheet">` inlining in `banelit build`/`package`.
