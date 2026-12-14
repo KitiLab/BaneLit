@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 )
@@ -210,31 +209,10 @@ func buildBundledBytes(appPath string) ([]byte, error) {
 		return nil, err
 	}
 
-	type modEntry struct {
-		name string
-		code []byte
+	mods, err := collectModules(appPath)
+	if err != nil {
+		return nil, err
 	}
-	var mods []modEntry
-	appDir := filepath.Dir(appPath)
-	_ = filepath.WalkDir(appDir, func(p string, d fs.DirEntry, werr error) error {
-		if werr != nil || d.IsDir() {
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(p))
-		if ext != ".js" && ext != ".mjs" {
-			return nil
-		}
-		rel, rerr := filepath.Rel(appDir, p)
-		if rerr != nil {
-			return nil
-		}
-		data, rerr := os.ReadFile(p)
-		if rerr == nil {
-			mods = append(mods, modEntry{name: filepath.ToSlash(rel), code: data})
-		}
-		return nil
-	})
-	sort.Slice(mods, func(i, j int) bool { return mods[i].name < mods[j].name })
 
 	if len(mods) == 0 {
 		var footer [16]byte

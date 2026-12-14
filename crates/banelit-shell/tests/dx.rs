@@ -344,6 +344,58 @@ fn preact_todo_multifile_app_works_end_to_end() {
     assert_eq!(badge_text(&app), "0 left");
 }
 
+#[test]
+fn react_compat_jsx_app_works_end_to_end() {
+    use banelit_shell::UiEvent;
+
+    let mut app = app_from_repo("apps/react-app/index.html");
+    let flush = |a: &mut BaneLitApp| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.pump_async();
+        a.render_if_needed();
+    };
+    let heading_text = |a: &BaneLitApp| -> String {
+        let id = a.state.doc.get_element_by_id("count-heading").unwrap();
+        a.state
+            .doc
+            .node(id)
+            .children
+            .iter()
+            .fold(String::new(), |mut acc, &cid| {
+                if let banelit_core::dom::NodeKind::Text(t) = &a.state.doc.node(cid).kind {
+                    acc.push_str(t);
+                }
+                acc
+            })
+    };
+    assert_eq!(heading_text(&app), "React Compat Tasks (1 left)");
+
+    // 1. Add task via JSX form
+    let input = app.state.doc.get_element_by_id("new-task").unwrap();
+    assert!(app.click_node(input));
+    for ch in "Ship JSX".chars() {
+        app.handle_event(UiEvent::KeyChar { ch });
+    }
+    let add_btn = app.state.doc.get_element_by_id("add-btn").unwrap();
+    assert!(app.click_node(add_btn));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "React Compat Tasks (2 left)");
+    assert!(app.state.doc.get_element_by_id("toggle-3").is_some());
+
+    // 2. Toggle item #1
+    let tog1 = app.state.doc.get_element_by_id("toggle-1").unwrap();
+    assert!(app.click_node(tog1));
+    flush(&mut app);
+    assert_eq!(heading_text(&app), "React Compat Tasks (1 left)");
+
+    // 3. Delete item #3
+    let del3 = app.state.doc.get_element_by_id("del-3").unwrap();
+    assert!(app.click_node(del3));
+    flush(&mut app);
+    assert!(app.state.doc.get_element_by_id("toggle-3").is_none());
+    assert_eq!(heading_text(&app), "React Compat Tasks (0 left)");
+}
+
 fn current_rss_kb() -> u64 {
     let pid = std::process::id().to_string();
     std::process::Command::new("ps")

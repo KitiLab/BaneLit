@@ -5,6 +5,7 @@ target/
 *.profdata
 BANELIT_MASTER_PROMPT.md
 BANELIT_V1_PROMPT.md
+BANELIT_HANDOFF_PROMPT.md
 bench/*/node_modules/
 bench/*/dist/
 bench/*/out/
