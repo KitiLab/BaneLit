@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use accesskit::{Node as AkNode, NodeId as AkNodeId, Rect, Role, Tree, TreeUpdate};
+use accesskit::{Action, Node as AkNode, NodeId as AkNodeId, Rect, Role, Tree, TreeUpdate};
 use banelit_core::a11y::{A11yNode, build_a11y_tree};
 use banelit_core::dom::{Document, NodeId};
 use banelit_layout::LayoutBox;
@@ -18,6 +18,14 @@ fn map_role(role: &str) -> Role {
         "cell" => Role::Cell,
         "link" => Role::Link,
         "heading" => Role::Heading,
+        "img" => Role::Image,
+        "list" => Role::List,
+        "listitem" => Role::ListItem,
+        "navigation" => Role::Navigation,
+        "main" => Role::Main,
+        "region" => Role::Region,
+        "status" => Role::Status,
+        "paragraph" => Role::Paragraph,
         _ => Role::GenericContainer,
     }
 }
@@ -60,6 +68,21 @@ fn emit_ak_nodes(
     }
     if n.disabled {
         ak.set_disabled();
+    } else {
+        match n.role.as_str() {
+            "button" | "link" | "menuitem" => {
+                ak.add_action(Action::Focus);
+                ak.add_action(Action::Click);
+            }
+            "textbox" => {
+                ak.add_action(Action::Focus);
+                ak.add_action(Action::SetValue);
+            }
+            _ => {}
+        }
+    }
+    if let Some(val) = &n.value {
+        ak.set_value(val.clone());
     }
     if let Some(&r) = bounds.get(&n.node) {
         ak.set_bounds(r);
@@ -150,5 +173,17 @@ mod tests {
         assert_eq!(btn_node.role(), Role::Button);
         assert_eq!(btn_node.label(), Some("Save"));
         assert!(btn_node.bounds().is_some());
+        assert!(btn_node.supports_action(Action::Click));
+        assert!(btn_node.supports_action(Action::Focus));
+
+        let inp = doc.get_element_by_id("i").unwrap();
+        let inp_node = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == AkNodeId(inp.0 as u64))
+            .map(|(_, n)| n)
+            .unwrap();
+        assert_eq!(inp_node.role(), Role::TextInput);
+        assert!(inp_node.supports_action(Action::SetValue));
     }
 }

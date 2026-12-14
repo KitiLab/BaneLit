@@ -124,11 +124,30 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
                 let nid = banelit_core::dom::NodeId(req.target.0 as usize);
                 if req.action == accesskit::Action::Focus {
                     self.app.interaction.focused = Some(nid);
+                    if let Some(w) = &self.window {
+                        w.set_ime_allowed(true);
+                    }
                 } else if req.action == accesskit::Action::Click {
                     let _ = self
                         .app
                         .js
                         .dispatch_event(nid, "click", &mut self.app.state);
+                    self.app.relayout_if_needed();
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                } else if req.action == accesskit::Action::SetValue
+                    && let Some(accesskit::ActionData::Value(val)) = req.data
+                {
+                    let val_str = val.to_string();
+                    self.app.state.doc.set_attribute(nid, "value", &val_str);
+                    if let Some(ed) = self.app.editors.get_mut(&nid) {
+                        *ed = crate::editor::TextEditor::new(&val_str);
+                    }
+                    let _ = self
+                        .app
+                        .js
+                        .dispatch_event(nid, "input", &mut self.app.state);
                     self.app.relayout_if_needed();
                     if let Some(w) = &self.window {
                         w.request_redraw();
