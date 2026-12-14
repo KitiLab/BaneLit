@@ -346,6 +346,95 @@ impl QuickJsEngine {
                     });
                 })?,
             )?;
+            g.set(
+                "__bl_net_fetch",
+                Function::new(ctx.clone(), |url: String| -> String {
+                    with_state(|st| {
+                        if !st.permissions.is_host_allowed(&url) {
+                            return format!("ERR:permission denied for {url}");
+                        }
+                        match st.host.http_get(&url) {
+                            Ok(body) => format!("OK:{body}"),
+                            Err(e) => format!("ERR:{e}"),
+                        }
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_dialog_open",
+                Function::new(ctx.clone(), |title: String| -> Option<String> {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Filesystem) != PermissionDecision::Allow
+                        {
+                            return None;
+                        }
+                        st.host.open_file_dialog(&title)
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_dialog_save",
+                Function::new(
+                    ctx.clone(),
+                    |title: String, def: String| -> Option<String> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Filesystem)
+                                != PermissionDecision::Allow
+                            {
+                                return None;
+                            }
+                            st.host.save_file_dialog(&title, &def)
+                        })
+                    },
+                )?,
+            )?;
+            g.set(
+                "__bl_clipboard_read",
+                Function::new(ctx.clone(), || -> String {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Clipboard) != PermissionDecision::Allow
+                        {
+                            return String::new();
+                        }
+                        st.host.clipboard_read()
+                    })
+                })?,
+            )?;
+            g.set(
+                "__bl_clipboard_write",
+                Function::new(ctx.clone(), |text: String| {
+                    with_state(|st| {
+                        if st.permissions.check(Permission::Clipboard) != PermissionDecision::Allow
+                        {
+                            return;
+                        }
+                        st.host.clipboard_write(&text);
+                    });
+                })?,
+            )?;
+            g.set(
+                "__bl_app_set_menu",
+                Function::new(ctx.clone(), |csv: String| {
+                    let items: Vec<String> = csv
+                        .split('\n')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    with_state(|st| st.host.set_menu(&items));
+                })?,
+            )?;
+            g.set(
+                "__bl_app_set_tray",
+                Function::new(ctx.clone(), |title: String| {
+                    with_state(|st| st.host.set_tray(&title));
+                })?,
+            )?;
+            g.set(
+                "__bl_app_open_window",
+                Function::new(ctx.clone(), |title: String, html: String| -> u32 {
+                    with_state(|st| st.host.open_window(&title, &html) as u32)
+                })?,
+            )?;
 
             ctx.eval::<(), _>(DOM_SHIM)?;
             Ok(())
@@ -464,6 +553,26 @@ const storage = {
 const console = {
   log(...args) { __bl_log(args.map(String).join(" ")); }
 };
+const net = {
+  fetch(url) {
+    const r = __bl_net_fetch(String(url));
+    if (r.startsWith("OK:")) return { ok: true, text: r.slice(3) };
+    return { ok: false, error: r.slice(4) };
+  }
+};
+const dialog = {
+  openFile(title) { return __bl_dialog_open(String(title || "Open")); },
+  saveFile(title, def) { return __bl_dialog_save(String(title || "Save"), String(def || "out.txt")); }
+};
+const clipboard = {
+  readText() { return __bl_clipboard_read(); },
+  writeText(t) { __bl_clipboard_write(String(t)); }
+};
+const app = {
+  setMenu(items) { __bl_app_set_menu((items || []).map(String).join("\n")); },
+  setTray(title) { __bl_app_set_tray(String(title)); },
+  openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); }
+};
 "#;
 
 #[cfg(test)]
@@ -511,5 +620,48 @@ mod tests {
         assert_eq!(state.storage.get("blocked"), None);
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn host_apis_permissioned_and_replayable() {
+        use banelit_core::host::{HostEvent, ReplayHost};
+
+        let doc = parse_html("h.html", "<html><body><div id=\"out\"></div></body></html>").unwrap();
+        let tmp = std::env::temp_dir().join("banelit_host_api_test.tsv");
+        let events = vec![
+            HostEvent::ReadFile(Err("missing".into())),
+            HostEvent::HttpGet(Ok("hello-net".into())),
+            HostEvent::OpenFileDialog(Some("/tmp/picked.txt".into())),
+            HostEvent::ClipboardRead("clip-text".into()),
+            HostEvent::SetMenu(vec!["File".into()]),
+            HostEvent::SetTray("TrayTitle".into()),
+            HostEvent::OpenWindow(7),
+        ];
+        let mut state = ScriptState::new(doc, Box::new(ReplayHost::new(events)), tmp);
+        state.permissions.network = true;
+        state.permissions.allowed_hosts = vec!["api.example.com".into()];
+        state.permissions.filesystem = true;
+        state.permissions.clipboard = true;
+
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const denied = net.fetch("https://evil.example.com/x");
+            const ok = net.fetch("https://api.example.com/data");
+            const file = dialog.openFile("Pick");
+            const clip = clipboard.readText();
+            app.setMenu(["File"]);
+            app.setTray("TrayTitle");
+            const wid = app.openWindow("Sub", "<html><body>Sub</body></html>");
+            document.getElementById("out").textContent = [denied.ok, ok.text, file, clip, wid].join("|");
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(
+            collect_text(&state.doc, out),
+            "false|hello-net|/tmp/picked.txt|clip-text|7"
+        );
     }
 }

@@ -25,7 +25,7 @@
 
 现代桌面应用往往打包整个 Chromium 浏览器，或依赖跨平台行为不一致的系统 WebView。BaneLit 选择了不同的路线：
 
-- **单一小型可执行文件（~3.14 MB）**：将 HTML/CSS/JS 应用直接嵌入单个原生二进制文件——无需额外运行时、无需 `node_modules`、没有 WebView 版本差异。
+- **单一小型可执行文件（~3.22 MB）**：将 HTML/CSS/JS 应用直接嵌入单个原生二进制文件——无需额外运行时、无需 `node_modules`、没有 WebView 版本差异。
 - **确定性设计**：26.6 定点数布局（`Fx`）、纯整数 Rust sRGB 光栅化器以及内置开源字体（`JetBrainsMono-Regular.ttf`），像素输出不受浮点数影响。
 - **录制与回放**：所有外部输入（时间、随机数、文件、UI 事件）均通过单一 `Host` trait，实现确定性会话回放。
 - **严格子集，拒绝隐式容错**：不支持的 HTML/CSS 在解析阶段直接报错并给出诊断信息（`file:line:col`、原因、修复建议）。
@@ -113,16 +113,16 @@ flowchart LR
 ## 基准测试（Notes 应用，macOS）
 
 - **测试机器**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz，macOS 26.7.3（`x86_64`），`1280x720` `.app` 应用包。
-- **版本**：BaneLit `0.3.0`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
+- **版本**：BaneLit `0.4.0`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
 - **方法**：Release 构建，交替顺序运行 10 次，从外部 `Popen` 计时至首帧笔记列表渲染完成（`NOTES_VISIBLE`），`footprint` 统计所有子进程/辅助进程总和（[bench/REPORT.md](bench/REPORT.md)）。
 
 | 指标 | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app 包体积** | **3.14 MB** | 4.01 MB | 248.74 MB |
-| **首次启动（第 1 次）** | **424.10 ms** | 2187.63 ms | 795.66 ms |
-| **重复启动（第 2–10 次中位数）** | **300.71 ms** `[296.99..323.61]` | 762.72 ms `[741.06..883.69]` | 780.80 ms `[762.53..852.67]` |
-| **内存占用（全部进程）** | **25.0 MB** `[25.0..25.0]` | 59.6 MB `[53.2..64.3]` | 96.0 MB `[96.0..96.0]` |
-| **空闲 CPU（稳定 5 秒）** | **0.00%** `[0.00..0.20]` | 0.40% `[0.20..0.60]` | 0.30% `[0.20..0.60]` |
+| **.app 包体积** | **3.22 MB** | 4.01 MB | 248.74 MB |
+| **首次启动（第 1 次）** | **772.47 ms** | 1504.03 ms | 1157.48 ms |
+| **重复启动（第 2–10 次中位数）** | **343.12 ms** `[281.08..447.43]` | 969.27 ms `[727.83..1214.79]` | 874.51 ms `[680.68..1004.35]` |
+| **内存占用（全部进程）** | **25.0 MB** `[25.0..29.0]` | 57.7 MB `[55.2..66.3]` | 96.0 MB `[95.0..97.0]` |
+| **空闲 CPU（稳定 5 秒）** | **0.00%** `[0.00..1.60]` | 0.40% `[0.20..1.80]` | 0.10% `[0.00..4.20]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
@@ -131,7 +131,7 @@ flowchart LR
 
 ### 基准测试局限性
 - 仅在一台 Intel Mac 上测量；尚未测试 ARM64 Mac、Linux 和 Windows。
-- `BaneLitNotes.app` 重复冷启动（`300.71 ms`）虽快于 Electron/Tauri，但受限于 macOS `winit` `EventLoop` 与 WindowServer 启动开销，**仍高于 `< 100 ms` 目标**。
+- `BaneLitNotes.app` 重复冷启动（`343.12 ms`）虽快于 Electron/Tauri，但受限于 macOS `winit` `EventLoop` 与 WindowServer 启动开销，**仍高于 `< 100 ms` 目标**。
 - `TauriNotes.app` 未包含 `.icns` 图标。
 - BaneLit 10,000 行虚拟列表滚动测试（`banelit bench-rows 10000`）：`p99 = 2.33 ms`。
 
@@ -141,8 +141,8 @@ flowchart LR
 
 | 运行时 | 渲染器 | 体积 | 内存 (Notes) | 跨系统像素一致性 | 许可证 |
 |---|---|---:|---:|---|---|
-| **BaneLit** | 自研整数 Rust 光栅化器 | **3.14 MB** | **25.0 MB** | 架构支持（Linux/Win 待验证） | MIT OR Apache-2.0 |
-| **Tauri v2** | 系统 WebView | 4.01 MB | 59.6 MB | 否 | MIT OR Apache-2.0 |
+| **BaneLit** | 自研整数 Rust 光栅化器 | **3.22 MB** | **25.0 MB** | 架构支持（Linux/Win 待验证） | MIT OR Apache-2.0 |
+| **Tauri v2** | 系统 WebView | 4.01 MB | 57.7 MB | 否 | MIT OR Apache-2.0 |
 | **Electron** | 内置 Chromium + Node.js | 248.74 MB | 96.0 MB | 高 | MIT |
 | **Sciter** | 自研 C++ 引擎 | ~5–10 MB | ~20–40 MB | 高 | 商业许可 |
 | **Blitz** | `stylo` + `taffy` + `vello`/`anyrender` | 视后端而定 | 视后端而定 | 视后端而定 | MIT OR Apache-2.0 |

@@ -17,3 +17,4 @@ banelit-diag = { path = "../banelit-diag" }
 banelit-layout = { path = "../banelit-layout" }
 banelit-raster = { path = "../banelit-raster" }
 banelit-shell = { path = "../banelit-shell" }
+ed25519-dalek = { version = "2", default-features = false }

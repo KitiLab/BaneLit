@@ -32,8 +32,9 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Keywords: `auto`, `none`, `inherit`.
 
 ### Properties
-- Box model: `display` (`block`, `inline`, `flex`, `none`, `table`, `table-row`, `table-cell`), `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin` (`-top/right/bottom/left`), `padding` (`-top/right/bottom/left`), `border` (`-width`, `-color`, `-style`: `solid` | `none`), `box-sizing` (`border-box` | `content-box`).
+- Box model: `display` (`block`, `inline`, `flex`, `grid`, `none`, `table`, `table-row`, `table-cell`), `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin` (`-top/right/bottom/left`), `padding` (`-top/right/bottom/left`), `border` (`-width`, `-color`, `-style`: `solid` | `none`), `box-sizing` (`border-box` | `content-box`).
 - Flex: `flex-direction` (`row` | `column`), `justify-content` (`flex-start` | `center` | `flex-end` | `space-between`), `align-items` (`stretch` | `flex-start` | `center` | `flex-end`), `flex-grow`, `flex-shrink`, `flex-basis`, `gap`.
+- Grid (v0.4): `display: grid`, `grid-template-columns` (`<px>`, `<n>fr`, `repeat(N, <track>)`), `gap`.
 - Positioning & Overflow: `overflow` (`visible` | `hidden` | `scroll`), `visibility` (`visible` | `hidden`).
 - Visual: `background-color`, `color`, `opacity` (0..1 -> 0..255), `border-radius` (single px).
 - Typography: `font-size`, `font-weight` (`normal` | `bold` | `400` | `700`), `line-height`, `text-align` (`left` | `center` | `right`).
@@ -43,3 +44,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `el.textContent`, `el.value`, `el.classList` (`add`, `remove`, `toggle`, `contains`), `el.setAttribute(k, v)`, `el.getAttribute(k)`, `el.appendChild(c)`, `el.removeChild(c)`, `el.addEventListener(type, fn)`
 - `storage.getItem(k)`, `storage.setItem(k, v)`, `storage.removeItem(k)` (atomic local storage)
 - `console.log(...)`
+- `net.fetch(url)` (v0.4, permissioned host allowlist, replayable via `Host`)
+- `dialog.openFile(title)`, `dialog.saveFile(title, defaultName)` (v0.4, replayable via `Host`)
+- `clipboard.readText()`, `clipboard.writeText(text)` (v0.4, replayable via `Host`)
+- `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (v0.4, replayable via `Host`)
