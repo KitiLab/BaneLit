@@ -1,26 +1,25 @@
 # BaneLit Progress
 
 ## Current Milestone
-v0.2.0 Text and images (complete)
+v0.3.0 Developer experience (complete)
 
 ## Done
 - **v0.1.0 (M0–M5 + Refinement)**: Core HTML/CSS/JS runtime, virtualized notes app, DPI scaling, AccessKit + IME, 1x/2x golden PNGs across Linux/macOS/Windows CI.
-- **v0.2.0 (Text and images)**:
-  - Embedded proportional font (`Inter.ttf`) with `JetBrainsMono-Regular.ttf` fallback and optional `--features cjk` (`MPLUS1p-Regular.ttf`).
-  - `rustybuzz` shaping + CJK/Unicode character-level line breaking (`banelit-layout`).
-  - PNG (`png`) and JPEG (`zune-jpeg`) `<img>` decoding/blitting and integer-only SVG subset (`<svg>`, `<rect>`, `<circle>`, `<line>`, `<path>`).
-  - CJK notes app (`apps/notes-cjk/index.html`) golden PNGs verified byte-identically across `ubuntu-latest`, `windows-latest`, and `macos-latest`.
-- **v0.2.0 vs v0.1.0 (10-run `.app` benchmark)**:
-  - Bundle size: `3.12 MB` (vs `1.72 MB` in v0.1.0; +1.40 MB from embedded `Inter.ttf` 856 KB, `rustybuzz`, and `zune-jpeg`, still well under 5 MB).
-  - Repeat cold start: `282.60 ms` `[271.47..455.08]` (vs `285.16 ms` in v0.1.0).
-  - Memory footprint: `26.5 MB` `[25.0..28.0]` (vs `25.0 MB` in v0.1.0; +6.0%, under 30 MB).
-  - Idle CPU: `0.00%` `[0.00..0.60]`.
+- **v0.2.0 (Text and images)**: `Inter.ttf` + `rustybuzz` shaping, `--features cjk`, CJK line breaking, PNG/JPEG `<img>`, `<svg>` subset, CJK notes byte-identical across CI (`3.12 MB`, `282.60 ms`, `26.5 MB`, `0.00%` idle CPU).
+- **v0.3.0 (Developer experience)**:
+  - `Diagnostic::format_with_source` with line/col caret & fix hint.
+  - `banelit check <file|dir>` + open-source app report in [docs/check-report.md](docs/check-report.md).
+  - `banelit inspect <file.html>` showing matched CSS rules & specificity, layout boxes, and accessibility tree.
+  - `banelit test <file.html>` headless UI testing by role and label (`click_by_role_and_label`, `type_by_role_and_label`, `find_by_role_and_label`).
+  - Redacted crash trace recording (`BANELIT_CRASH_TRACE`, `save_events_redacted`) and `banelit replay <file.html> <trace>`.
+  - 4 example apps (`notes`, `notes-cjk`, `todo`, `calculator`) + [docs/getting-started.md](docs/getting-started.md) verified from fresh clone.
+  - 10-run `.app` benchmark vs v0.1.0: `3.14 MB` bundle (vs `1.72 MB`), `300.71 ms` `[296.99..323.61]` repeat cold start (+5.5% vs `285.16 ms`), `25.0 MB` `[25.0..25.0]` footprint (parity), `0.00%` `[0.00..0.20]` idle CPU.
 
 ## Human Checks Pending
-- See [docs/human-checks.md](docs/human-checks.md) for VoiceOver, Narrator/Orca, OS IME, live Linux/Windows GUI checks, and code signing.
+- See [docs/human-checks.md](docs/human-checks.md) for VoiceOver, Narrator/Orca, OS IME, live Linux/Windows GUI checks, code signing, and outside developer feedback.
 
 ## How to Run
 - `cargo fmt --check && cargo clippy -- -D warnings && cargo test`
 - `cargo test -p banelit-raster --features cjk`
 - `(cd tools && go test ./...)`
-- `cargo run -p banelit-cli -- run apps/notes/index.html`
+- `cargo run -p banelit-cli -- check apps/`

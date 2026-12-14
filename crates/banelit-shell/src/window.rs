@@ -320,6 +320,7 @@ pub fn run_window(
     title: &str,
     record_path: Option<PathBuf>,
 ) -> Result<(), String> {
+    crate::events::install_crash_trace_hook_from_env();
     let event_loop = EventLoop::<accesskit_winit::Event>::with_user_event()
         .build()
         .map_err(|e| format!("event loop: {e}"))?;

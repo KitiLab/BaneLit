@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>BaneLit Calculator</title>
+<style>
+  body { background-color: #0f172a; padding: 24px; color: #f8fafc; }
+  .calc { width: 280px; background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
+  .display { background-color: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 24px; text-align: right; margin-bottom: 12px; color: #38bdf8; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  button { flex-grow: 1; padding: 12px 0; border: 1px solid #475569; border-radius: 8px; background-color: #334155; color: #f8fafc; font-size: 16px; text-align: center; }
+  .op { background-color: #2563eb; border: 1px solid #3b82f6; }
+  .eq { background-color: #10b981; border: 1px solid #34d399; color: #052e16; }
+</style>
+</head>
+<body>
+  <div class="calc">
+    <div id="disp" class="display" role="status" aria-label="Result">0</div>
+    <div class="row">
+      <button id="b7">7</button><button id="b8">8</button><button id="b9">9</button><button id="bdiv" class="op">/</button>
+    </div>
+    <div class="row">
+      <button id="b4">4</button><button id="b5">5</button><button id="b6">6</button><button id="bmul" class="op">*</button>
+    </div>
+    <div class="row">
+      <button id="b1">1</button><button id="b2">2</button><button id="b3">3</button><button id="bsub" class="op">-</button>
+    </div>
+    <div class="row">
+      <button id="b0">0</button><button id="bclr">C</button><button id="beq" class="eq">=</button><button id="badd" class="op">+</button>
+    </div>
+  </div>
+  <script>
+    var expr = "";
+    function show(s) {
+      var d = document.getElementById("disp");
+      d.textContent = s;
+      d.setAttribute("aria-label", "Result: " + s);
+    }
+    function press(ch) {
+      expr += ch;
+      show(expr);
+    }
+    function calcExpr(s) {
+      var m = s.match(/^(\d+(?:\.\d+)?)([+\-*/])(\d+(?:\.\d+)?)$/);
+      if (!m) return s || "0";
+      var a = parseFloat(m[1]), op = m[2], b = parseFloat(m[3]);
+      if (op === "+") return String(a + b);
+      if (op === "-") return String(a - b);
+      if (op === "*") return String(a * b);
+      return b === 0 ? "Err" : String(a / b);
+    }
+    var keys = [["b0","0"],["b1","1"],["b2","2"],["b3","3"],["b4","4"],["b5","5"],["b6","6"],["b7","7"],["b8","8"],["b9","9"],["badd","+"],["bsub","-"],["bmul","*"],["bdiv","/"]];
+    for (var i = 0; i < keys.length; i++) {
+      (function(id, ch) {
+        document.getElementById(id).addEventListener("click", function() { press(ch); });
+      })(keys[i][0], keys[i][1]);
+    }
+    document.getElementById("bclr").addEventListener("click", function() { expr = ""; show("0"); });
+    document.getElementById("beq").addEventListener("click", function() {
+      expr = calcExpr(expr);
+      show(expr);
+    });
+  </script>
+</body>
+</html>

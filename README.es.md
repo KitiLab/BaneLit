@@ -23,7 +23,7 @@
 
 ## ¿Por qué BaneLit?
 
-- **Un ejecutable pequeño (~3.12 MB)**: Empaqueta tu app HTML/CSS/JS en un único binario nativo.
+- **Un ejecutable pequeño (~3.14 MB)**: Empaqueta tu app HTML/CSS/JS en un único binario nativo.
 - **Determinista por diseño**: Diseño en punto fijo 26.6 (`Fx`), rasterizador sRGB entero en Rust y fuente abierta integrada (`JetBrainsMono-Regular.ttf`).
 - **Grabación y reproducción**: Todas las entradas externas pasan por un único trait `Host`.
 - **Subconjunto estricto**: El HTML/CSS no soportado se rechaza en el análisis con un diagnóstico claro.
@@ -70,11 +70,11 @@ flowchart LR
 
 | Métrica | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **Tamaño del paquete .app** | **3.12 MB** | 4.01 MB | 248.74 MB |
-| **Primer arranque (Ejecución 1)** | **470.80 ms** | 2843.89 ms | 1529.51 ms |
-| **Arranque repetido (Mediana 2–10)** | **282.60 ms** `[271.47..455.08]` | 922.36 ms `[726.59..1675.06]` | 919.39 ms `[723.74..1216.67]` |
-| **Memoria (Todos los procesos)** | **26.5 MB** `[25.0..28.0]` | 58.2 MB `[53.5..68.3]` | 96.0 MB `[95.0..99.0]` |
-| **CPU en reposo (5s estable)** | **0.00%** `[0.00..0.60]` | 0.40% `[0.20..7.60]` | 0.20% `[0.00..1.20]` |
+| **Tamaño del paquete .app** | **3.14 MB** | 4.01 MB | 248.74 MB |
+| **Primer arranque (Ejecución 1)** | **424.10 ms** | 2187.63 ms | 795.66 ms |
+| **Arranque repetido (Mediana 2–10)** | **300.71 ms** `[296.99..323.61]` | 762.72 ms `[741.06..883.69]` | 780.80 ms `[762.53..852.67]` |
+| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..25.0]` | 59.6 MB `[53.2..64.3]` | 96.0 MB `[96.0..96.0]` |
+| **CPU en reposo (5s estable)** | **0.00%** `[0.00..0.20]` | 0.40% `[0.20..0.60]` | 0.30% `[0.20..0.60]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
