@@ -19,6 +19,8 @@
 
 ---
 
+> **SECURITY WARNING (`v1.0.0-rc.1`):** Do **not** use `v1.0.0-rc.1` in production or with untrusted content. `v1.0.0-rc.1` has known critical security flaws (unpinned updater public key, updater downgrade/path-traversal gaps, `net.fetch` URL userinfo/redirect allowlist bypass, unchecked `app.*` JS APIs, and default-enabled clipboard access). See [docs/rc-review.md](docs/rc-review.md).
+
 ## Why BaneLit?
 
 Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that vary across platforms. BaneLit takes a different path:
