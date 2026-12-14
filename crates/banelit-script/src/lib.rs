@@ -402,6 +402,18 @@ impl QuickJsEngine {
                 })?,
             )?;
             g.set(
+                "__bl_tag_name",
+                Function::new(ctx.clone(), |id: i32| -> String {
+                    if id < 0 {
+                        return String::new();
+                    }
+                    with_state(|st| match &st.doc.node(NodeId(id as usize)).kind {
+                        NodeKind::Element(el) => el.tag.to_ascii_uppercase(),
+                        _ => String::new(),
+                    })
+                })?,
+            )?;
+            g.set(
                 "__bl_get_attrs_flat",
                 Function::new(ctx.clone(), |id: i32| -> Vec<String> {
                     if id < 0 {
@@ -1377,6 +1389,7 @@ function __bl_wrap(id) {
     onsubmit: null,
     onscroll: null,
     get nodeType() { return __bl_node_type(this._id); },
+    get tagName() { return __bl_tag_name(this._id); },
     get data() { return __bl_get_text(this._id); },
     set data(v) { __bl_set_text(this._id, String(v)); },
     get textContent() { return __bl_get_text(this._id); },
@@ -1544,12 +1557,20 @@ function clearInterval(id) { __bl_clear_timer(Number(id) | 0); }
 function queueMicrotask(fn) { Promise.resolve().then(fn); }
 function requestAnimationFrame(fn) { return setTimeout(() => fn(Date.now()), 16); }
 function cancelAnimationFrame(id) { clearTimeout(id); }
+class Node {}
+class Element extends Node {}
+class HTMLElement extends Element {}
+class SVGElement extends Element {}
+const navigator = { userAgent: "BaneLit/1.0", language: "en-US", platform: "desktop" };
 const document = {
   getElementById(id) { return __bl_wrap(__bl_get_by_id(String(id))); },
   querySelector(sel) { return __bl_wrap(__bl_query(String(sel))); },
+  get head() { return this.querySelector("head"); },
+  get body() { return this.querySelector("body"); },
   createElement(tag) { return __bl_wrap(__bl_create_el(String(tag))); },
   createElementNS(_ns, tag) { return __bl_wrap(__bl_create_el(String(tag))); },
   createTextNode(txt) { return __bl_wrap(__bl_create_text(String(txt))); },
+  createComment(_txt) { return __bl_wrap(__bl_create_text("")); },
   createDocumentFragment() {
     return {
       nodeType: 11,

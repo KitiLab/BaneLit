@@ -72,8 +72,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 - **TodoMVC excerpt**: now passes `HTML_OK` + `CSS_OK` (full `apps/todo/index.html` runs end-to-end: add, complete, filter, `<select>` popup, delete).
 - **Card + Toolbar excerpt** (`flex-wrap`, `border-bottom`, `inline-block`, `text-decoration: underline`, `cursor`, `<label for="...">`, `<input type="checkbox">`):
   - `cursor` now supported; remaining CSS gaps tracked in `docs/porting.md` (`window`, `location`, `localStorage`).
-- **Unmodified Preact 10.25.4 (`preact.module.js` + `hooks.module.js` + `compat.module.js`)**:
-  - Multi-file `apps/preact-todo/` (`importmap`, `TodoItem`, `FilterBar`, `useState`, keyed list, checkbox/radio/select) runs end-to-end (add, toggle, filter, delete) and bundles into a single `.app`.
-  - Multi-file `apps/react-app/` (`preact/compat` via `importmap`, zero-Node `.jsx` transpilation, `React.createElement`, `useState`, keyed list, `<form>` submit synthesis) runs end-to-end (add, toggle, delete).
-  - Remaining framework blockers: Vue and Svelte real apps; desktop OS integrations (menus, tray, multi-window, installers) and media (`<canvas>`, transitions, audio/video).
+- **Unmodified Preact 10.25.4, Vue 3.5.13, and Svelte 4.2.19**:
+  - `apps/preact-todo/` (`preact` + `hooks`), `apps/react-app/` (`preact/compat` + zero-Node `.jsx`), `apps/vue-todo/` (`vue.esm-browser.prod.js` template compiler + reactivity), and `apps/svelte-app/` (`svelte/internal` compiled component) all run end-to-end (add, toggle, delete).
+  - Remaining gaps: desktop OS integrations (menus, tray, multi-window, installers) and media (`<canvas>`, transitions, audio/video).
 
