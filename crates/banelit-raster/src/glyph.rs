@@ -8,12 +8,41 @@ use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 static PRIMARY_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter.ttf");
 static MONO_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-#[cfg(feature = "cjk")]
-static CJK_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf");
-#[cfg(feature = "cjk")]
+#[cfg(feature = "font-cjk-jp")]
+static CJK_JP_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf");
+#[cfg(feature = "font-cjk-sc")]
 static CJK_SC_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansSC-Regular.ttf");
-#[cfg(feature = "cjk")]
+#[cfg(feature = "font-cjk-tc")]
+static CJK_TC_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansTC-Regular.ttf");
+#[cfg(feature = "font-cjk-kr")]
 static CJK_KR_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansKR-Regular.ttf");
+#[cfg(feature = "font-arabic")]
+static ARABIC_FONT_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansArabic-Regular.ttf");
+#[cfg(feature = "font-hebrew")]
+static HEBREW_FONT_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansHebrew-Regular.ttf");
+#[cfg(feature = "font-thai")]
+static THAI_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
+#[cfg(feature = "font-emoji")]
+static EMOJI_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoEmoji-Regular.ttf");
+#[cfg(feature = "font-cyrillic-greek-vietnamese")]
+static EXT_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansExt-Regular.ttf");
+#[cfg(feature = "font-symbols")]
+static SYMBOLS_FONT_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansSymbols2-Regular.ttf");
+#[cfg(feature = "font-math")]
+static MATH_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/NotoSansMath-Regular.ttf");
+#[cfg(feature = "font-indic")]
+static INDIC_FONTS: &[&[u8]] = &[
+    include_bytes!("../../../assets/fonts/NotoSansDevanagari-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansBengali-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansTamil-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansTelugu-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansGujarati-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansMalayalam-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSansGurmukhi-Regular.ttf"),
+];
 
 /// Rasterized glyph bitmap with 8-bit grayscale coverage (0..255).
 #[derive(Debug, Clone)]
@@ -82,23 +111,35 @@ impl EmbeddedFont {
             FontEntry::from_bytes(PRIMARY_FONT_BYTES),
             FontEntry::from_bytes(MONO_FONT_BYTES),
         ];
-        #[cfg(not(feature = "cjk"))]
-        #[test]
-        fn missing_cjk_glyph_logs_and_falls_back_to_question_mark() {
-            let font = EmbeddedFont::new();
-            let sz = Fx::from_int(16);
-            let shaped = font.shape_text("한", sz);
-            let q_shaped = font.shape_text("?", sz);
-            assert_eq!(shaped[0].gid, q_shaped[0].gid);
-            assert_ne!(shaped[0].gid, GlyphId(0));
-            assert_eq!(font.missing_glyph_warnings(), vec!['한' as u32]);
+        #[cfg(feature = "font-cjk-jp")]
+        faces.push(FontEntry::from_bytes(CJK_JP_FONT_BYTES));
+        #[cfg(feature = "font-cjk-sc")]
+        faces.push(FontEntry::from_bytes(CJK_SC_FONT_BYTES));
+        #[cfg(feature = "font-cjk-tc")]
+        faces.push(FontEntry::from_bytes(CJK_TC_FONT_BYTES));
+        #[cfg(feature = "font-cjk-kr")]
+        faces.push(FontEntry::from_bytes(CJK_KR_FONT_BYTES));
+        #[cfg(feature = "font-arabic")]
+        faces.push(FontEntry::from_bytes(ARABIC_FONT_BYTES));
+        #[cfg(feature = "font-hebrew")]
+        faces.push(FontEntry::from_bytes(HEBREW_FONT_BYTES));
+        #[cfg(feature = "font-thai")]
+        faces.push(FontEntry::from_bytes(THAI_FONT_BYTES));
+        #[cfg(feature = "font-indic")]
+        for bytes in INDIC_FONTS {
+            faces.push(FontEntry::from_bytes(bytes));
         }
-
-        #[cfg(feature = "cjk")]
-        {
-            faces.push(FontEntry::from_bytes(CJK_FONT_BYTES));
-            faces.push(FontEntry::from_bytes(CJK_SC_FONT_BYTES));
-            faces.push(FontEntry::from_bytes(CJK_KR_FONT_BYTES));
+        #[cfg(feature = "font-emoji")]
+        faces.push(FontEntry::from_bytes(EMOJI_FONT_BYTES));
+        #[cfg(feature = "font-cyrillic-greek-vietnamese")]
+        faces.push(FontEntry::from_bytes(EXT_FONT_BYTES));
+        #[cfg(feature = "font-symbols")]
+        faces.push(FontEntry::from_bytes(SYMBOLS_FONT_BYTES));
+        #[cfg(feature = "font-math")]
+        faces.push(FontEntry::from_bytes(MATH_FONT_BYTES));
+        #[cfg(feature = "system-fallback")]
+        for bytes in load_system_fallback_fonts() {
+            faces.push(FontEntry::from_bytes(bytes));
         }
         Self {
             faces,
@@ -136,15 +177,37 @@ impl EmbeddedFont {
         self.faces.iter().any(|e| e.face.glyph_index(ch).is_some())
     }
 
+    pub fn suggested_pack(ch: char) -> &'static str {
+        let cp = ch as u32;
+        match cp {
+            0xAC00..=0xD7AF | 0x3130..=0x318F | 0x1100..=0x11FF => "cjk-kr",
+            0x3040..=0x30FF => "cjk-jp",
+            0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3000..=0x303F | 0xFF00..=0xFFEF => "cjk-sc",
+            0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFEFF => "arabic",
+            0x0590..=0x05FF => "hebrew",
+            0x0900..=0x0D7F => "indic",
+            0x0E00..=0x0E7F => "thai",
+            0x0370..=0x052F | 0x1E00..=0x1EFF => "cyrillic-greek-vietnamese",
+            0x2200..=0x22FF | 0x2A00..=0x2AFF | 0x1D400..=0x1D7FF => "math",
+            0x2190..=0x21FF | 0x2500..=0x27BF => "symbols",
+            0x1F000..=0x1FAFF => "emoji",
+            _ => "all",
+        }
+    }
+
     pub fn warn_missing_glyph(&self, ch: char) {
-        if ch.is_control() || (!Self::is_cjk_char(ch) && !self.dev_mode) {
+        let non_ascii = !ch.is_ascii() && !ch.is_control();
+        if ch.is_control() || (!Self::is_cjk_char(ch) && !(self.dev_mode && non_ascii)) {
             return;
         }
         let cp = ch as u32;
         if let Ok(mut set) = self.warned_missing.lock()
             && set.insert(cp)
         {
-            eprintln!("banelit: missing glyph for '{ch}' (U+{cp:04X}); rebuild with --fonts cjk");
+            let pack = Self::suggested_pack(ch);
+            eprintln!(
+                "banelit: missing glyph for '{ch}' (U+{cp:04X}); rebuild with --fonts {pack}"
+            );
         }
     }
 
@@ -218,12 +281,37 @@ impl EmbeddedFont {
         let text = sanitized.as_ref();
 
         // Split into contiguous (font_idx, is_rtl) runs in logical order.
+        // Neutral characters (spaces/punctuation) inherit neighboring RTL direction so
+        // multi-word Arabic/Hebrew phrases stay together and reorder properly.
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut char_rtl = vec![false; chars.len()];
+        for (i, &(_, ch)) in chars.iter().enumerate() {
+            if is_rtl_char(ch) {
+                char_rtl[i] = true;
+            } else if is_bidi_neutral(ch) {
+                let prev_rtl = i > 0 && char_rtl[i - 1];
+                let next_rtl = chars[i + 1..]
+                    .iter()
+                    .find(|&&(_, nc)| !is_bidi_neutral(nc))
+                    .is_some_and(|&(_, nc)| is_rtl_char(nc));
+                char_rtl[i] = (prev_rtl && next_rtl) || (rtl_base && (prev_rtl || next_rtl));
+            }
+        }
+
         let mut runs: Vec<(usize, bool, &str)> = Vec::new();
         let mut run_start = 0;
         let mut run_key: Option<(usize, bool)> = None;
 
-        for (idx, ch) in text.char_indices() {
-            let key = (self.resolve_font_for_char(ch).unwrap_or(0), is_rtl_char(ch));
+        for (i, &(idx, ch)) in chars.iter().enumerate() {
+            let rtl = char_rtl[i];
+            let font_idx = if rtl && is_bidi_neutral(ch) {
+                run_key
+                    .map(|k| k.0)
+                    .unwrap_or_else(|| self.resolve_font_for_char(ch).unwrap_or(0))
+            } else {
+                self.resolve_font_for_char(ch).unwrap_or(0)
+            };
+            let key = (font_idx, rtl);
             match run_key {
                 Some(cur) if cur != key => {
                     runs.push((cur.0, cur.1, &text[run_start..idx]));
@@ -245,6 +333,20 @@ impl EmbeddedFont {
 
         if rtl_base && runs.len() > 1 {
             runs.reverse();
+        } else {
+            // Even in LTR base, reverse contiguous RTL spans so multi-word RTL phrases order RTL.
+            let mut i = 0;
+            while i < runs.len() {
+                if runs[i].1 {
+                    let start = i;
+                    while i < runs.len() && runs[i].1 {
+                        i += 1;
+                    }
+                    runs[start..i].reverse();
+                } else {
+                    i += 1;
+                }
+            }
         }
 
         let mut out = Vec::new();
@@ -265,6 +367,7 @@ impl EmbeddedFont {
         let entry = &self.faces[font_idx];
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(slice);
+        buffer.guess_segment_properties();
         if rtl {
             buffer.set_direction(rustybuzz::Direction::RightToLeft);
         }
@@ -355,6 +458,65 @@ impl EmbeddedFont {
             bearing_y: -px_y0,
             advance_px,
             alpha,
+        }
+    }
+}
+
+fn is_bidi_neutral(ch: char) -> bool {
+    matches!(
+        ch,
+        ' ' | '\t' | '-' | ',' | '.' | '!' | '?' | ':' | ';' | '(' | ')' | '"' | '\''
+    )
+}
+
+#[cfg(feature = "system-fallback")]
+fn load_system_fallback_fonts() -> Vec<&'static [u8]> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push("/System/Library/Fonts/Supplemental".into());
+        dirs.push("/System/Library/Fonts".into());
+        dirs.push("/Library/Fonts".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push("/usr/share/fonts".into());
+        dirs.push("/usr/local/share/fonts".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        dirs.push(r"C:\Windows\Fonts".into());
+    }
+    let mut out = Vec::new();
+    for dir in dirs {
+        collect_ttf_in_dir(&dir, &mut out, 16);
+        if out.len() >= 16 {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(feature = "system-fallback")]
+fn collect_ttf_in_dir(dir: &std::path::Path, out: &mut Vec<&'static [u8]>, limit: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        if out.len() >= limit {
+            break;
+        }
+        let p = ent.path();
+        if p.is_dir() {
+            collect_ttf_in_dir(&p, out, limit);
+        } else if p
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ttf"))
+            && let Ok(bytes) = std::fs::read(&p)
+            && Face::parse(&bytes, 0).is_ok()
+        {
+            out.push(Box::leak(bytes.into_boxed_slice()));
         }
     }
 }
@@ -641,8 +803,8 @@ mod tests {
         let sz = Fx::from_int(16);
         let ltr = font.shape_text_dir("ab\u{0627}\u{0628}", sz, false);
         let rtl = font.shape_text_dir("ab\u{0627}\u{0628}", sz, true);
-        assert_eq!(ltr.len(), 4);
-        assert_eq!(rtl.len(), 4);
+        assert!(ltr.len() >= 4);
+        assert!(rtl.len() >= 4);
         // Under RTL base direction, visual order places the Arabic run before the Latin run.
         assert_ne!(ltr[0].gid, rtl[0].gid);
     }

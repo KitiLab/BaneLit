@@ -1094,8 +1094,9 @@ impl BaneLitApp {
                 if !self.font.has_glyph(ch) {
                     self.font.warn_missing_glyph(ch);
                     if EmbeddedFont::is_cjk_char(ch) || std::env::var_os("BANELIT_DEV").is_some() {
+                        let pack = EmbeddedFont::suggested_pack(ch);
                         self.state.console_logs.push(format!(
-                            "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts cjk",
+                            "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts {pack}",
                             ch as u32
                         ));
                     }
@@ -1141,8 +1142,9 @@ impl BaneLitApp {
                         if EmbeddedFont::is_cjk_char(ch)
                             || std::env::var_os("BANELIT_DEV").is_some()
                         {
+                            let pack = EmbeddedFont::suggested_pack(ch);
                             self.state.console_logs.push(format!(
-                                "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts cjk",
+                                "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts {pack}",
                                 ch as u32
                             ));
                         }

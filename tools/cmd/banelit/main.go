@@ -161,6 +161,27 @@ func runCmd(name string, args ...string) error {
 	return cmd.Run()
 }
 
+var validFontPacks = map[string]string{
+	"latin":                     "",
+	"default":                   "",
+	"cjk":                       "cjk",
+	"cjk-sc":                    "font-cjk-sc",
+	"cjk-tc":                    "font-cjk-tc",
+	"cjk-jp":                    "font-cjk-jp",
+	"cjk-kr":                    "font-cjk-kr",
+	"emoji":                     "font-emoji",
+	"arabic":                    "font-arabic",
+	"hebrew":                    "font-hebrew",
+	"indic":                     "font-indic",
+	"devanagari":                "font-indic",
+	"thai":                      "font-thai",
+	"cyrillic-greek-vietnamese": "font-cyrillic-greek-vietnamese",
+	"symbols":                   "font-symbols",
+	"math":                      "font-math",
+	"system-fallback":           "system-fallback",
+	"all":                       "font-all",
+}
+
 func resolveFontsOption(appPath, cliFonts string) (string, error) {
 	fonts := cliFonts
 	if fonts == "" {
@@ -176,44 +197,132 @@ func resolveFontsOption(appPath, cliFonts string) (string, error) {
 		}
 	}
 	fonts = strings.ToLower(strings.TrimSpace(fonts))
-	switch fonts {
-	case "", "default":
+	if fonts == "" || fonts == "default" || fonts == "latin" {
 		return "", nil
-	case "cjk":
-		return "cjk", nil
-	default:
-		return "", fmt.Errorf("unknown --fonts %q (supported: default, cjk)", fonts)
 	}
+	if fonts == "auto" || fonts == "all" {
+		return fonts, nil
+	}
+	var cleaned []string
+	for _, part := range strings.Split(fonts, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		if _, ok := validFontPacks[p]; !ok {
+			return "", fmt.Errorf("unknown font pack %q (valid: latin, cjk, cjk-sc, cjk-tc, cjk-jp, cjk-kr, emoji, arabic, hebrew, indic, thai, cyrillic-greek-vietnamese, symbols, math, system-fallback, all, auto)", p)
+		}
+		cleaned = append(cleaned, p)
+	}
+	return strings.Join(cleaned, ","), nil
 }
 
-func collectMissingGlyphWarnings(appPath string, htmlBytes []byte, mods []moduleEntry, fonts string) []string {
-	if fonts == "cjk" {
-		return nil
-	}
-	var warnings []string
-	var firstMissing rune
-	checkText := func(s string) {
-		if firstMissing != 0 {
-			return
-		}
+func detectUsedFontPacks(htmlBytes []byte, mods []moduleEntry) []string {
+	seen := map[string]bool{}
+	scan := func(s string) {
 		for _, r := range s {
-			if unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana) {
-				firstMissing = r
-				return
+			switch {
+			case (r >= 0xAC00 && r <= 0xD7AF) || (r >= 0x3130 && r <= 0x318F) || (r >= 0x1100 && r <= 0x11FF):
+				seen["cjk-kr"] = true
+			case (r >= 0x3040 && r <= 0x30FF):
+				seen["cjk-jp"] = true
+			case (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF):
+				seen["cjk-sc"] = true
+			case (r >= 0x0600 && r <= 0x06FF) || (r >= 0x0750 && r <= 0x077F) || (r >= 0x08A0 && r <= 0x08FF) || (r >= 0xFB50 && r <= 0xFEFF):
+				seen["arabic"] = true
+			case r >= 0x0590 && r <= 0x05FF:
+				seen["hebrew"] = true
+			case r >= 0x0900 && r <= 0x0D7F:
+				seen["indic"] = true
+			case r >= 0x0E00 && r <= 0x0E7F:
+				seen["thai"] = true
+			case (r >= 0x0370 && r <= 0x052F) || (r >= 0x1E00 && r <= 0x1EFF):
+				seen["cyrillic-greek-vietnamese"] = true
+			case (r >= 0x2200 && r <= 0x22FF) || (r >= 0x2A00 && r <= 0x2AFF) || (r >= 0x1D400 && r <= 0x1D7FF):
+				seen["math"] = true
+			case (r >= 0x2190 && r <= 0x21FF) || (r >= 0x2500 && r <= 0x27BF):
+				seen["symbols"] = true
+			case r >= 0x1F000 && r <= 0x1FAFF:
+				seen["emoji"] = true
 			}
 		}
 	}
-	htmlStr := string(htmlBytes)
-	checkText(htmlStr)
+	scan(string(htmlBytes))
 	for _, m := range mods {
-		checkText(string(m.code))
+		scan(string(m.code))
 	}
-	if firstMissing != 0 {
+	order := []string{
+		"cjk-sc", "cjk-tc", "cjk-jp", "cjk-kr", "arabic", "hebrew",
+		"indic", "thai", "cyrillic-greek-vietnamese", "symbols", "math", "emoji",
+	}
+	var out []string
+	for _, k := range order {
+		if seen[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func cargoFeaturesForFonts(fonts string, htmlBytes []byte, mods []moduleEntry) string {
+	if fonts == "" {
+		return ""
+	}
+	if fonts == "all" {
+		return "font-all"
+	}
+	if fonts == "auto" {
+		packs := detectUsedFontPacks(htmlBytes, mods)
+		var feats []string
+		for _, p := range packs {
+			if f := validFontPacks[p]; f != "" {
+				feats = append(feats, f)
+			}
+		}
+		return strings.Join(feats, ",")
+	}
+	var feats []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(fonts, ",") {
+		p := strings.TrimSpace(part)
+		if f := validFontPacks[p]; f != "" && !seen[f] {
+			seen[f] = true
+			feats = append(feats, f)
+		}
+	}
+	return strings.Join(feats, ",")
+}
+
+func collectMissingGlyphWarnings(appPath string, htmlBytes []byte, mods []moduleEntry, fonts string) []string {
+	if fonts == "all" || fonts == "auto" || strings.Contains(fonts, "system-fallback") {
+		return nil
+	}
+	enabled := map[string]bool{}
+	for _, part := range strings.Split(fonts, ",") {
+		p := strings.TrimSpace(part)
+		if p == "cjk" {
+			enabled["cjk-sc"] = true
+			enabled["cjk-tc"] = true
+			enabled["cjk-jp"] = true
+			enabled["cjk-kr"] = true
+		} else if p != "" {
+			enabled[p] = true
+		}
+	}
+	var warnings []string
+	var missingPacks []string
+	for _, p := range detectUsedFontPacks(htmlBytes, mods) {
+		if !enabled[p] {
+			missingPacks = append(missingPacks, p)
+		}
+	}
+	if len(missingPacks) > 0 {
 		warnings = append(warnings, fmt.Sprintf(
-			"warning: %s contains CJK text (e.g. %q U+%04X) that needs --fonts cjk or {\"fonts\":\"cjk\"} in banelit.json",
-			appPath, firstMissing, firstMissing,
+			"warning: %s uses glyphs requiring --fonts %s (or --fonts auto / all, or banelit.json {\"fonts\":%q})",
+			appPath, strings.Join(missingPacks, ","), strings.Join(missingPacks, ","),
 		))
 	}
+	htmlStr := string(htmlBytes)
 	lowerHTML := strings.ToLower(htmlStr)
 	hasInput := strings.Contains(lowerHTML, "<input") || strings.Contains(lowerHTML, "<textarea")
 	if !hasInput {
@@ -226,12 +335,13 @@ func collectMissingGlyphWarnings(appPath string, htmlBytes []byte, mods []module
 			}
 		}
 	}
-	if hasInput {
+	if hasInput && !enabled["cjk-kr"] && !enabled["cjk-sc"] {
 		warnings = append(warnings, fmt.Sprintf(
-			"warning: %s has text inputs (<input>/<textarea>) without --fonts cjk; user-typed CJK characters will lack glyphs (use --fonts cjk or banelit.json {\"fonts\":\"cjk\"})",
+			"warning: %s has text inputs (<input>/<textarea>) without CJK/script packs; user-typed non-Latin characters will lack glyphs (use --fonts cjk, --fonts all, or --fonts system-fallback)",
 			appPath,
 		))
 	}
+	_ = unicode.Han
 	return warnings
 }
 
@@ -256,12 +366,16 @@ func cmdDev(args []string) error {
 	if err != nil {
 		return err
 	}
+	var rawHTML []byte
+	var mods []moduleEntry
 	if raw, rerr := os.ReadFile(appPath); rerr == nil {
-		mods, _ := collectModules(appPath)
-		for _, w := range collectMissingGlyphWarnings(appPath, raw, mods, fonts) {
+		rawHTML = raw
+		mods, _ = collectModules(appPath)
+		for _, w := range collectMissingGlyphWarnings(appPath, rawHTML, mods, fonts) {
 			fmt.Fprintln(os.Stderr, w)
 		}
 	}
+	features := cargoFeaturesForFonts(fonts, rawHTML, mods)
 	appDir := filepath.Dir(appPath)
 	for {
 		lastMod, err := dirMaxModTime(appDir)
@@ -269,8 +383,8 @@ func cmdDev(args []string) error {
 			return err
 		}
 		cargoArgs := []string{"run", "-p", "banelit-cli"}
-		if fonts == "cjk" {
-			cargoArgs = append(cargoArgs, "--features", "cjk")
+		if features != "" {
+			cargoArgs = append(cargoArgs, "--features", features)
 		}
 		cargoArgs = append(cargoArgs, "--", "run", appPath)
 		cmd := exec.Command("cargo", cargoArgs...)
@@ -301,18 +415,6 @@ func cmdDev(args []string) error {
 }
 
 func buildBundledBytes(appPath, fonts string) ([]byte, error) {
-	cargoArgs := []string{"build", "--release", "-p", "banelit-cli"}
-	if fonts == "cjk" {
-		cargoArgs = append(cargoArgs, "--features", "cjk")
-	}
-	if err := runCmd("cargo", cargoArgs...); err != nil {
-		return nil, err
-	}
-	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
-	binBytes, err := os.ReadFile(baseBin)
-	if err != nil {
-		return nil, err
-	}
 	rawBytes, err := os.ReadFile(appPath)
 	if err != nil {
 		return nil, err
@@ -328,6 +430,18 @@ func buildBundledBytes(appPath, fonts string) ([]byte, error) {
 	}
 	for _, w := range collectMissingGlyphWarnings(appPath, appBytes, mods, fonts) {
 		fmt.Fprintln(os.Stderr, w)
+	}
+	cargoArgs := []string{"build", "--release", "-p", "banelit-cli"}
+	if features := cargoFeaturesForFonts(fonts, appBytes, mods); features != "" {
+		cargoArgs = append(cargoArgs, "--features", features)
+	}
+	if err := runCmd("cargo", cargoArgs...); err != nil {
+		return nil, err
+	}
+	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
+	binBytes, err := os.ReadFile(baseBin)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(mods) == 0 {

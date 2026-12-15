@@ -1,0 +1,38 @@
+BaneLit Embedded Font Packs — Combined Licenses
+===============================================
+
+All embedded font packs in assets/fonts/ are licensed under the
+SIL Open Font License, Version 1.1 (OFL-1.1). Full OFL-1.1 text is in
+assets/fonts/OFL.txt (also Inter-OFL.txt, MPLUS1p-OFL.txt, NotoSansSC-OFL.txt).
+
+Pack -> Font Files -> Copyright & License:
+- latin (default):
+  - Inter.ttf — Copyright 2020 The Inter Project Authors (SIL OFL 1.1)
+  - JetBrainsMono-Regular.ttf — Copyright 2020 JetBrains s.r.o. (SIL OFL 1.1)
+- cjk-sc:
+  - NotoSansSC-Regular.ttf — Copyright 2014-2024 Google LLC / Adobe (SIL OFL 1.1)
+- cjk-tc:
+  - NotoSansTC-Regular.ttf — Copyright 2014-2024 Google LLC / Adobe (SIL OFL 1.1)
+- cjk-jp:
+  - MPLUS1p-Regular.ttf — Copyright 2016 The M+ FONTS PROJECT (SIL OFL 1.1)
+- cjk-kr:
+  - NotoSansKR-Regular.ttf — Copyright 2014-2024 Google LLC / Adobe (SIL OFL 1.1)
+- emoji:
+  - NotoEmoji-Regular.ttf — Copyright 2013-2024 Google LLC (SIL OFL 1.1)
+- arabic:
+  - NotoSansArabic-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- hebrew:
+  - NotoSansHebrew-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- indic:
+  - NotoSansDevanagari-Regular.ttf, NotoSansBengali-Regular.ttf,
+    NotoSansTamil-Regular.ttf, NotoSansTelugu-Regular.ttf,
+    NotoSansGujarati-Regular.ttf, NotoSansMalayalam-Regular.ttf,
+    NotoSansGurmukhi-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- thai:
+  - NotoSansThai-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- cyrillic-greek-vietnamese:
+  - NotoSansExt-Regular.ttf (subset of Noto Sans) — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- symbols:
+  - NotoSansSymbols2-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)
+- math:
+  - NotoSansMath-Regular.ttf — Copyright 2015-2024 Google LLC (SIL OFL 1.1)

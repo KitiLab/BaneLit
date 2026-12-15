@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy -- -D warnings
       - run: cargo test
       - run: cargo test -p banelit-raster --features cjk
+      - run: cargo test -p banelit-raster --features font-all
       - run: go test ./...
         working-directory: tools
 

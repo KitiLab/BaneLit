@@ -5,7 +5,31 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-cjk = []
+font-cjk-sc = []
+font-cjk-tc = []
+font-cjk-jp = []
+font-cjk-kr = []
+cjk = ["font-cjk-sc", "font-cjk-tc", "font-cjk-jp", "font-cjk-kr"]
+font-emoji = []
+font-arabic = []
+font-hebrew = []
+font-indic = []
+font-thai = []
+font-cyrillic-greek-vietnamese = []
+font-symbols = []
+font-math = []
+font-all = [
+    "cjk",
+    "font-emoji",
+    "font-arabic",
+    "font-hebrew",
+    "font-indic",
+    "font-thai",
+    "font-cyrillic-greek-vietnamese",
+    "font-symbols",
+    "font-math",
+]
+system-fallback = []
 
 [dependencies]
 banelit-core = { path = "../banelit-core" }

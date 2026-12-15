@@ -9,7 +9,21 @@ name = "banelit"
 path = "src/main.rs"
 
 [features]
+font-cjk-sc = ["banelit-raster/font-cjk-sc", "banelit-shell/font-cjk-sc"]
+font-cjk-tc = ["banelit-raster/font-cjk-tc", "banelit-shell/font-cjk-tc"]
+font-cjk-jp = ["banelit-raster/font-cjk-jp", "banelit-shell/font-cjk-jp"]
+font-cjk-kr = ["banelit-raster/font-cjk-kr", "banelit-shell/font-cjk-kr"]
 cjk = ["banelit-raster/cjk", "banelit-shell/cjk"]
+font-emoji = ["banelit-raster/font-emoji", "banelit-shell/font-emoji"]
+font-arabic = ["banelit-raster/font-arabic", "banelit-shell/font-arabic"]
+font-hebrew = ["banelit-raster/font-hebrew", "banelit-shell/font-hebrew"]
+font-indic = ["banelit-raster/font-indic", "banelit-shell/font-indic"]
+font-thai = ["banelit-raster/font-thai", "banelit-shell/font-thai"]
+font-cyrillic-greek-vietnamese = ["banelit-raster/font-cyrillic-greek-vietnamese", "banelit-shell/font-cyrillic-greek-vietnamese"]
+font-symbols = ["banelit-raster/font-symbols", "banelit-shell/font-symbols"]
+font-math = ["banelit-raster/font-math", "banelit-shell/font-math"]
+font-all = ["banelit-raster/font-all", "banelit-shell/font-all"]
+system-fallback = ["banelit-raster/system-fallback", "banelit-shell/system-fallback"]
 
 [dependencies]
 banelit-core = { path = "../banelit-core" }
