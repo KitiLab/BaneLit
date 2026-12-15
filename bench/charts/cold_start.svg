@@ -3,17 +3,17 @@
 <text x="70" y="26" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#1a202c">Window Cold Start (Repeat Launches, External Start to Notes Visible)</text>
 <text x="70" y="44" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4a5568">lower is better (ms)</text>
 <line x1="70" y1="265" x2="680" y2="265" stroke="#cbd5e0" stroke-width="1"/>
-<rect x="121.7" y="200.4" width="100.0" height="64.6" rx="4" fill="#2b6cb0"/>
-<text x="171.7" y="184.4" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">301.05 ms</text>
-<text x="171.7" y="196.4" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[298.82..408.57]</text>
+<rect x="121.7" y="178.8" width="100.0" height="86.2" rx="4" fill="#2b6cb0"/>
+<text x="171.7" y="162.8" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">661.30 ms</text>
+<text x="171.7" y="174.8" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[620.71..744.96]</text>
 <text x="171.7" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">BaneLit</text>
-<rect x="325.0" y="101.1" width="100.0" height="163.9" rx="4" fill="#dd6b20"/>
-<text x="375.0" y="85.1" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">763.48 ms</text>
-<text x="375.0" y="97.1" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[739.79..875.02]</text>
+<rect x="325.0" y="96.0" width="100.0" height="169.0" rx="4" fill="#dd6b20"/>
+<text x="375.0" y="80.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">1297.17 ms</text>
+<text x="375.0" y="92.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[1233.46..1589.60]</text>
 <text x="375.0" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">Tauri v2</text>
 <rect x="528.3" y="93.0" width="100.0" height="172.0" rx="4" fill="#718096"/>
-<text x="578.3" y="77.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">801.04 ms</text>
-<text x="578.3" y="89.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[788.24..824.13]</text>
+<text x="578.3" y="77.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">1320.08 ms</text>
+<text x="578.3" y="89.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[1247.28..1397.36]</text>
 <text x="578.3" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">Electron</text>
 <text x="20" y="318" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Versions: BaneLit 0.1.0 (Rust 1.100.1) | Tauri 2 (WKWebView) | Electron 35.7.5 (Chromium)</text>
 <text x="20" y="334" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Machine: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz | macOS 26.7.3 (x86_64) | 1280x720 .app bundles</text>
