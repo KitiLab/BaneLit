@@ -29,10 +29,16 @@ struct ShellRunner {
     t_resumed: Option<f64>,
     printed_startup: bool,
     surface_size: (u32, u32),
+    pending_scroll_y: f64,
 }
 
 impl ShellRunner {
     fn present(&mut self) {
+        let dy = self.pending_scroll_y.trunc() as i32;
+        if dy != 0 {
+            self.pending_scroll_y -= dy as f64;
+            self.app.handle_event(UiEvent::Scroll { dy });
+        }
         let repainted = self.app.render_if_needed();
         if !repainted && self.printed_startup {
             return;
@@ -239,11 +245,13 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => (-y * 32.0) as i32,
-                    MouseScrollDelta::PixelDelta(pos) => -pos.y as i32,
+                    MouseScrollDelta::LineDelta(_, y) => (-y as f64) * 32.0,
+                    MouseScrollDelta::PixelDelta(pos) => -pos.y,
                 };
-                self.app.handle_event(UiEvent::Scroll { dy });
-                if let Some(w) = &self.window {
+                self.pending_scroll_y += dy;
+                if self.pending_scroll_y.abs() >= 1.0
+                    && let Some(w) = &self.window
+                {
                     w.request_redraw();
                 }
             }
@@ -405,6 +413,7 @@ pub fn run_window(
         t_resumed: None,
         printed_startup: false,
         surface_size: (0, 0),
+        pending_scroll_y: 0.0,
     };
     event_loop
         .run_app(&mut runner)

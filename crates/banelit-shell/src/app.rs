@@ -818,13 +818,19 @@ impl BaneLitApp {
                     let max_scroll = self.max_scroll_for_node(nid);
                     let cur_y = self.state.scroll_offsets.get(&nid).copied().unwrap_or(0);
                     let next_y = (cur_y + log_dy).clamp(0, max_scroll);
-                    self.state.scroll_offsets.insert(nid, next_y);
-                    let _ = self.js.dispatch_event(nid, "scroll", &mut self.state);
+                    if next_y != cur_y {
+                        self.state.scroll_offsets.insert(nid, next_y);
+                        let _ = self.js.dispatch_event(nid, "scroll", &mut self.state);
+                        self.dirty_paint = true;
+                    }
                 } else {
+                    let prev_y = self.scroll_y;
                     self.scroll_y += log_dy;
                     self.clamp_scroll();
+                    if self.scroll_y != prev_y {
+                        self.dirty_paint = true;
+                    }
                 }
-                self.dirty_paint = true;
             }
             UiEvent::MouseUp { .. } => {
                 self.active_scrollbar = None;
