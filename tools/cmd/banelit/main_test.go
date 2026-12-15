@@ -158,9 +158,21 @@ func TestResolveFontsOptionAndWarnings(t *testing.T) {
 	raw, _ := os.ReadFile(appPath)
 	ws := collectMissingGlyphWarnings(appPath, raw, nil, "")
 	if len(ws) != 2 {
-		t.Fatalf("expected 2 warnings (CJK text + input), got %v", ws)
+		t.Fatalf("expected 2 warnings (pack + input), got %v", ws)
 	}
 	if wsCjk := collectMissingGlyphWarnings(appPath, raw, nil, "cjk"); len(wsCjk) != 0 {
 		t.Fatalf("expected 0 warnings with --fonts cjk, got %v", wsCjk)
+	}
+	autoFeats := cargoFeaturesForFonts("auto", []byte(`<p>한글 مرحبا नमस्ते ไทย 😀 ∑</p>`), nil)
+	for _, want := range []string{"font-cjk-kr", "font-arabic", "font-indic", "font-thai", "font-math", "font-emoji"} {
+		if !strings.Contains(autoFeats, want) {
+			t.Fatalf("auto features %q missing %q", autoFeats, want)
+		}
+	}
+	if allFeats := cargoFeaturesForFonts("all", raw, nil); allFeats != "font-all" {
+		t.Fatalf("expected font-all, got %q", allFeats)
+	}
+	if fbFeats := cargoFeaturesForFonts("cjk-kr,system-fallback", raw, nil); fbFeats != "font-cjk-kr,system-fallback" {
+		t.Fatalf("expected font-cjk-kr,system-fallback, got %q", fbFeats)
 	}
 }

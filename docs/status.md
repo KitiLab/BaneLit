@@ -65,3 +65,14 @@ Every feature listed in the Batch 18 progress summary is classified below as **r
 | `banelit inspect --json` | **real** | Outputs DOM count, styles, JS heap objects, and captured `console_logs` | `crates/banelit-shell/tests/dx.rs::devtools_inspect_json_and_console_logs_work` |
 | Sandboxed `PluginRegistry` (`app.callPlugin`) | **real** | Rust `BaneLitPlugin` trait gated by `PermissionPolicy`; no dynamic `.dylib`/`.so` loader | `crates/banelit-core/src/plugin.rs::plugin_registry_denies_without_required_permission` |
 | Permission & bounds hardening | **real** | Deny-by-default permissions + URL/host/bounds checks across all JS host APIs | `crates/banelit-script/src/lib.rs::hardening_all_new_host_apis_enforce_permissions_and_bounds` |
+
+## Font Packs & Script Shaping
+
+| Feature | Status | Notes | Proof (Test / Demo) |
+|---|---|---|---|
+| `latin` (default) | **real** | `Inter.ttf` + `JetBrainsMono-Regular.ttf` (`3.6 MB` release binary, unchanged) | `crates/banelit-raster/src/glyph.rs::proportional_font_and_shaping` |
+| `cjk-sc`, `cjk-tc`, `cjk-jp`, `cjk-kr` | **optional-feature** | `cjk-kr` covers all 11,172 Hangul syllables + Jamo; `--fonts cjk` enables all 4 | `crates/banelit-raster/tests/cjk_notes.rs`, `crates/banelit-raster/tests/font_packs.rs` |
+| `arabic`, `hebrew`, `indic`, `thai` | **optional-feature** | OpenType shaping via `rustybuzz` (`guess_segment_properties` + RTL bidi grouping) | `crates/banelit-raster/tests/font_packs.rs::arabic_hebrew_bidi_and_indic_shaping_produce_shaped_glyphs` |
+| `emoji`, `cyrillic-greek-vietnamese`, `symbols`, `math` | **optional-feature** | Monochrome vector `NotoEmoji` + `NotoSansExt` + `NotoSansSymbols2` + `NotoSansMath` | `crates/banelit-raster/tests/font_packs.rs::every_font_pack_has_glyphs_and_renders_deterministically` |
+| `--fonts <pack,...>`, `--fonts all`, `--fonts auto` | **real** | CLI flag + `banelit.json` manifest; `auto` scans app HTML/JS/CSS for used packs | `tools/cmd/banelit/main_test.go::TestResolveFontsOptionAndWarnings` |
+| `--fonts system-fallback` | **optional-feature** | Opt-in OS font directory scan; **breaks identical pixels across OSes** | `crates/banelit-raster/Cargo.toml` (`system-fallback`), `tools/cmd/banelit/main_test.go` |

@@ -5,7 +5,21 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+font-cjk-sc = ["banelit-raster/font-cjk-sc"]
+font-cjk-tc = ["banelit-raster/font-cjk-tc"]
+font-cjk-jp = ["banelit-raster/font-cjk-jp"]
+font-cjk-kr = ["banelit-raster/font-cjk-kr"]
 cjk = ["banelit-raster/cjk"]
+font-emoji = ["banelit-raster/font-emoji"]
+font-arabic = ["banelit-raster/font-arabic"]
+font-hebrew = ["banelit-raster/font-hebrew"]
+font-indic = ["banelit-raster/font-indic"]
+font-thai = ["banelit-raster/font-thai"]
+font-cyrillic-greek-vietnamese = ["banelit-raster/font-cyrillic-greek-vietnamese"]
+font-symbols = ["banelit-raster/font-symbols"]
+font-math = ["banelit-raster/font-math"]
+font-all = ["banelit-raster/font-all"]
+system-fallback = ["banelit-raster/system-fallback"]
 
 [dependencies]
 banelit-core = { path = "../banelit-core" }

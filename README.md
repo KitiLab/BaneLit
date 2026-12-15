@@ -169,10 +169,37 @@ flowchart LR
 
 ---
 
+## Font Packs
+
+By default, BaneLit embeds only `latin` (`Inter.ttf` + `JetBrainsMono-Regular.ttf`, keeping the default release binary at `3.6 MB`). Select extra SIL OFL 1.1 packs (see [assets/fonts/LICENSES.txt](assets/fonts/LICENSES.txt)) via `--fonts` on `banelit dev`, `build`, or `package`, or set `{"fonts": "..."}` in `banelit.json`:
+
+- `--fonts <pack,...>`: comma-separated packs (`latin`, `cjk-sc`, `cjk-tc`, `cjk-jp`, `cjk-kr`, `cjk`, `emoji`, `arabic`, `hebrew`, `indic`, `thai`, `cyrillic-greek-vietnamese`, `symbols`, `math`)
+- `--fonts auto`: scans the app's HTML/JS/CSS and includes only the packs it uses
+- `--fonts all`: bundles every pack (`15.4 MB` release binary)
+- `--fonts system-fallback` (opt-in): loads OS font files for missing glyphs; **breaks identical pixels across OSes**
+
+| Pack | Font(s) | Font Size |
+|---|---|---:|
+| `latin` (default) | `Inter` + `JetBrainsMono` | 1.1 MB |
+| `cjk-sc` | `NotoSansSC` (subset) | 2.1 MB |
+| `cjk-tc` | `NotoSansTC` (subset) | 1.4 MB |
+| `cjk-jp` | `MPLUS1p` | 1.7 MB |
+| `cjk-kr` | `NotoSansKR` (all 11,172 Hangul + Jamo) | 2.3 MB |
+| `emoji` | `NotoEmoji` (monochrome vector) | 866 KB |
+| `arabic` | `NotoSansArabic` | 190 KB |
+| `hebrew` | `NotoSansHebrew` | 47 KB |
+| `indic` | Devanagari, Bengali, Tamil, Telugu, Gujarati, Malayalam, Gurmukhi | 985 KB |
+| `thai` | `NotoSansThai` | 47 KB |
+| `cyrillic-greek-vietnamese` | `NotoSans` subset | 147 KB |
+| `symbols` | `NotoSansSymbols2` | 1.2 MB |
+| `math` | `NotoSansMath` | 992 KB |
+
+---
+
 ## Status & Roadmap
 
 - Feature-by-feature truth table (`real`, `partial`, `shim`, `optional-feature` + proving tests/demos): [docs/status.md](docs/status.md).
-- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (`--features cjk` is an optional feature covering subsetted Japanese `MPLUS1p`, Simplified Chinese `NotoSansSC` GB2312, and Korean `NotoSansKR` KS X 1001), `go test`, and `cargo-fuzz`.
+- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (`--features cjk` / `--features font-all`), `go test`, and `cargo-fuzz`.
 - Pending human verification ([docs/human-checks.md](docs/human-checks.md)): VoiceOver / Narrator / Orca screen-reader walk-throughs, real OS IME composition, live Windows/Linux windows and native dialogs/notifications, `.dmg`/`.deb` install checks, code-signing certs, and outside developer feedback.
 - Post-1.0 goals: reduce macOS GUI cold start from `~301 ms` toward `< 100 ms`.
 
