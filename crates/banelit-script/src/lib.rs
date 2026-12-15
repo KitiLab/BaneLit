@@ -48,6 +48,7 @@ pub struct ScriptState {
     pub websockets: Vec<Option<ws::WsHandle>>,
     pub plugins: banelit_core::plugin::PluginRegistry,
     pub console_logs: Vec<String>,
+    pub shortcuts: Vec<(String, usize)>,
     pub freed_nodes: Vec<usize>,
 }
 
@@ -69,6 +70,7 @@ impl ScriptState {
             websockets: Vec::new(),
             plugins: banelit_core::plugin::PluginRegistry::default(),
             console_logs: Vec::new(),
+            shortcuts: Vec::new(),
             freed_nodes: Vec::new(),
         }
     }
@@ -151,6 +153,7 @@ pub trait JsEngine {
         detail_json: &str,
         state: &mut ScriptState,
     ) -> Result<(), String>;
+    fn dispatch_shortcut(&mut self, combo: &str, state: &mut ScriptState) -> Result<(), String>;
     fn pump_timers(&mut self, state: &mut ScriptState) -> Result<bool, String>;
 }
 
@@ -1157,6 +1160,13 @@ impl QuickJsEngine {
                 )?,
             )?;
             g.set(
+                "__bl_app_register_shortcut",
+                Function::new(ctx.clone(), |combo: String, cb_id: usize| {
+                    let norm = combo.trim().to_ascii_lowercase();
+                    with_state(|st| st.shortcuts.push((norm, cb_id)));
+                })?,
+            )?;
+            g.set(
                 "__bl_canvas_init",
                 Function::new(ctx.clone(), |id: i32, w: u32, h: u32| {
                     if id < 0 {
@@ -1452,6 +1462,27 @@ impl JsEngine for QuickJsEngine {
         self.ctx
             .with(|ctx| ctx.eval::<(), _>(call.as_str()))
             .map_err(|e| format!("js window event error: {e}"))?;
+        self.drain_jobs()
+    }
+
+    fn dispatch_shortcut(&mut self, combo: &str, state: &mut ScriptState) -> Result<(), String> {
+        let norm = combo.trim().to_ascii_lowercase();
+        let cbs: Vec<usize> = state
+            .shortcuts
+            .iter()
+            .filter(|(c, _)| *c == norm)
+            .map(|(_, id)| *id)
+            .collect();
+        if cbs.is_empty() {
+            return Ok(());
+        }
+        let _guard = enter_state(state);
+        for cb_id in cbs {
+            let call = format!("__bl_invoke_cb({cb_id});");
+            self.ctx
+                .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+                .map_err(|e| format!("js shortcut error: {e}"))?;
+        }
         self.drain_jobs()
     }
 
@@ -2421,6 +2452,10 @@ const app = {
     const r = __bl_app_call_plugin(String(name), String(op), String(arg ?? ""));
     if (r.startsWith("OK:")) return { ok: true, result: r.slice(3) };
     return { ok: false, error: r.slice(4) };
+  },
+  registerShortcut(combo, fn) {
+    const idx = __bl_alloc_cb(fn);
+    __bl_app_register_shortcut(String(combo), idx);
   }
 };
 "##;

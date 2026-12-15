@@ -653,3 +653,64 @@ fn devtools_inspect_json_and_console_logs_work() {
     assert!(json.contains("\"booted 123\""));
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn range_slider_file_input_and_shortcut_work() {
+    use banelit_core::host::{HostEvent, ReplayHost};
+    use banelit_shell::UiEvent;
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<head><style>.fade { transition: opacity 250ms; }</style></head>
+<body>
+  <input id="rng" type="range" min="0" max="100" value="10" class="fade">
+  <input id="f" type="file">
+  <div id="out"></div>
+  <script>
+    app.registerShortcut("mod+k", () => {
+      document.getElementById("out").setAttribute("data-sc", "hit");
+    });
+  </script>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_range_file_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "rf.html",
+        html,
+        storage.clone(),
+        400,
+        200,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    app.state.permissions.filesystem = true;
+
+    let rng = app.state.doc.get_element_by_id("rng").unwrap();
+    assert_eq!(app.styles[rng.0].transition_ms, 250);
+    assert!(app.click_node(rng));
+    let val: i32 = app
+        .state
+        .doc
+        .get_attribute(rng, "value")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((40..=60).contains(&val), "expected ~50, got {val}");
+
+    let f = app.state.doc.get_element_by_id("f").unwrap();
+    app.state.host = Box::new(ReplayHost::new(vec![HostEvent::OpenFileDialog(Ok(Some(
+        "/tmp/chosen.txt".into(),
+    )))]));
+    assert!(app.click_node(f));
+    assert_eq!(
+        app.state.doc.get_attribute(f, "value"),
+        Some("/tmp/chosen.txt")
+    );
+
+    app.handle_event(UiEvent::Shortcut {
+        combo: "mod+k".into(),
+    });
+    let out = app.state.doc.get_element_by_id("out").unwrap();
+    assert_eq!(app.state.doc.get_attribute(out, "data-sc"), Some("hit"));
+    let _ = std::fs::remove_file(&storage);
+}

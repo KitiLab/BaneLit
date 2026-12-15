@@ -334,7 +334,9 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
                             key: SpecialKey::SelectAll,
                             shift,
                         }),
-                        _ => None,
+                        other => Some(UiEvent::Shortcut {
+                            combo: format!("mod+{}", other.to_ascii_lowercase()),
+                        }),
                     },
                     Key::Character(s) => s.chars().next().map(|ch| UiEvent::KeyChar { ch }),
                     Key::Named(NamedKey::Space) => Some(UiEvent::KeyChar { ch: ' ' }),

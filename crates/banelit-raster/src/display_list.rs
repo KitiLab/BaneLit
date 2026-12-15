@@ -251,6 +251,48 @@ fn emit_box(
                 h: dh,
                 image,
             });
+        } else if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("range") {
+            let min = el
+                .attrs
+                .get("min")
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            let max = el
+                .attrs
+                .get("max")
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(100.0);
+            let val = el
+                .attrs
+                .get("value")
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or((min + max) * 0.5);
+            let t = if (max - min).abs() > f32::EPSILON {
+                ((val - min) / (max - min)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let track_h = (dh / 4).max(4);
+            let track_y = dy + (dh - track_h) / 2;
+            dl.items.push(DisplayItem::FillRect {
+                x: dx,
+                y: track_y,
+                w: dw,
+                h: track_h,
+                color: apply_opacity(Color::rgba(203, 213, 225, 255), opacity),
+                radius: track_h / 2,
+            });
+            let knob = dh.clamp(10, 18);
+            let kx = dx + (((dw - knob).max(0) as f32) * t).round() as i32;
+            let ky = dy + (dh - knob) / 2;
+            dl.items.push(DisplayItem::FillRect {
+                x: kx,
+                y: ky,
+                w: knob,
+                h: knob,
+                color: apply_opacity(Color::rgba(37, 99, 235, 255), opacity),
+                radius: knob / 2,
+            });
         } else if el.tag == "input"
             && matches!(
                 el.attrs.get("type").map(String::as_str),
