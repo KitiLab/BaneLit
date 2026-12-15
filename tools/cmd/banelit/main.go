@@ -54,13 +54,23 @@ func main() {
 	case "size":
 		err = cmdSize(os.Args[2:])
 	case "check":
-		err = cmdCheck()
+		if len(os.Args) > 2 {
+			err = cmdForwardRuntime("check", os.Args[2:])
+		} else {
+			err = cmdCheck()
+		}
 	case "test":
-		err = cmdTest()
-	case "shoot":
-		err = cmdForwardRuntime("shoot", os.Args[2:])
+		if len(os.Args) > 2 {
+			err = cmdForwardRuntime("test", os.Args[2:])
+		} else {
+			err = cmdTest()
+		}
+	case "run", "render", "layout", "inspect", "shoot", "replay", "update", "bench-rows":
+		err = cmdForwardRuntime(os.Args[1], os.Args[2:])
 	case "uninstall":
 		err = cmdUninstall()
+	case "--help", "-h", "help":
+		fmt.Print(helpText())
 	case "--version", "version":
 		fmt.Printf("banelit %s\n", cliVersion)
 	default:
@@ -72,8 +82,50 @@ func main() {
 	}
 }
 
+func helpText() string {
+	return `BaneLit — lightweight HTML/CSS/JS desktop app runtime
+
+Usage:
+  banelit <command> [options]
+
+Project & Packaging Commands:
+  new [--template preact] <dir>          Scaffold a new BaneLit app
+  dev <app.html> [--fonts ...]           Run app with hot reload & dev warnings
+  build <app.html> [options]             Build standalone executable
+    --fonts <pack,...|auto|all|system-fallback>
+    --target <os-arch>                   Cross-package using verified runtime
+    -o <out>                             Output binary path
+  package <app.html> [options]           Package OS bundle (.app/.dmg/.deb/.zip)
+    --name <Name> --os <os> --target <os-arch> --format <dmg|deb> --fonts <...> -o <dir>
+  uninstall                              Remove ~/.banelit installation
+
+Runtime & Inspection Commands (no Rust/Go required):
+  run <app.html> [--headless] [-o out.png] [--record trace] [--replay trace]
+  render <app.html> -o <out.png> [--width W] [--height H]
+  shoot <app.html> [--steps steps.json] [-o dir] [--width W] [--height H]
+  inspect <app.html> [--json]
+  check <file.html|dir>...
+  test <file.html> [--click-role R --click-label L] [--type-role R --type-label L --text T] [--expect-role R --expect-label L]
+  layout <file.html> [width] [height]
+  replay <file.html> <trace.log>
+  bench-rows [N]
+  --version | --help
+
+Examples:
+  banelit new my-app
+  banelit dev my-app/index.html --fonts auto
+  banelit run my-app/index.html
+  banelit build my-app/index.html --fonts cjk-kr -o my-app-bin
+  banelit build my-app/index.html --target linux-arm64 -o my-app-linux
+  banelit package my-app/index.html --name MyApp --fonts all -o dist
+  banelit render my-app/index.html -o preview.png
+  banelit shoot my-app/index.html --steps steps.json -o shots
+  banelit inspect my-app/index.html --json
+`
+}
+
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: banelit <new|dev|build|package|bench|size|check|test|uninstall|--version> [args]")
+	fmt.Fprint(os.Stderr, helpText())
 	os.Exit(2)
 }
 

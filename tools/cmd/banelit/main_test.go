@@ -218,3 +218,12 @@ func TestDownloadVerifiedRuntimeChecksSHA256(t *testing.T) {
 		t.Fatal("expected checksum mismatch error")
 	}
 }
+
+func TestHelpTextAndUnifiedCommands(t *testing.T) {
+	h := helpText()
+	for _, want := range []string{"Examples:", "banelit shoot", "banelit render", "banelit run", "banelit inspect", "--target", "--fonts"} {
+		if !strings.Contains(h, want) {
+			t.Fatalf("helpText missing %q", want)
+		}
+	}
+}
