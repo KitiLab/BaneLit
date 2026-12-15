@@ -30,18 +30,30 @@ pub fn render_html_scaled(
     height: u32,
     scale: Fx,
 ) -> Result<Framebuffer> {
+    let mut font = EmbeddedFont::new();
+    render_html_scaled_with_font(file, html, width, height, scale, &mut font)
+}
+
+/// Render an HTML document string with a caller-supplied `EmbeddedFont`.
+pub fn render_html_scaled_with_font(
+    file: &str,
+    html: &str,
+    width: u32,
+    height: u32,
+    scale: Fx,
+    font: &mut EmbeddedFont,
+) -> Result<Framebuffer> {
     let doc = parse_html(file, html)?;
     let mut sheets = Vec::new();
     for sb in &doc.styles {
         sheets.push(parse_css(file, &sb.css, sb.start_line)?);
     }
     let styles = cascade(&doc, &sheets, &InteractionState::default());
-    let mut font = EmbeddedFont::new();
     let mut fb = Framebuffer::new(width, height);
     fb.clear(Color::WHITE);
     let log_w = Fx::from_int(width as i32).div_fx(scale);
     let log_h = Fx::from_int(height as i32).div_fx(scale);
-    if let Some(root) = layout_document(&doc, &styles, log_w, log_h, &font) {
+    if let Some(root) = layout_document(&doc, &styles, log_w, log_h, font) {
         let dl = build_display_list_with_doc(
             &doc,
             &styles,
@@ -49,7 +61,7 @@ pub fn render_html_scaled(
             &std::collections::BTreeMap::new(),
             scale,
         );
-        rasterize(&dl, &mut fb, &mut font);
+        rasterize(&dl, &mut fb, font);
     }
     Ok(fb)
 }

@@ -5,11 +5,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +25,9 @@ import (
 
 const appFooterMagic = "BANELIT!"
 const pkgFooterMagic = "BLPKG01!"
+const pkg2FooterMagic = "BLPKG02!"
+
+var cliVersion = "dev"
 
 //go:embed all:templates/preact
 var preactTemplateFS embed.FS
@@ -50,6 +57,10 @@ func main() {
 		err = cmdCheck()
 	case "test":
 		err = cmdTest()
+	case "uninstall":
+		err = cmdUninstall()
+	case "--version", "version":
+		fmt.Printf("banelit %s\n", cliVersion)
 	default:
 		usage()
 	}
@@ -60,7 +71,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: banelit-tool <new|dev|build|package|bench|size|check|test> [args]")
+	fmt.Fprintln(os.Stderr, "usage: banelit <new|dev|build|package|bench|size|check|test|uninstall|--version> [args]")
 	os.Exit(2)
 }
 
@@ -345,9 +356,267 @@ func collectMissingGlyphWarnings(appPath string, htmlBytes []byte, mods []module
 	return warnings
 }
 
+var packFontFileMap = map[string][]string{
+	"cjk-jp": {"MPLUS1p-Regular.ttf"},
+	"cjk-sc": {"NotoSansSC-Regular.ttf"},
+	"cjk-tc": {"NotoSansTC-Regular.ttf"},
+	"cjk-kr": {"NotoSansKR-Regular.ttf"},
+	"arabic": {"NotoSansArabic-Regular.ttf"},
+	"hebrew": {"NotoSansHebrew-Regular.ttf"},
+	"thai":   {"NotoSansThai-Regular.ttf"},
+	"indic": {
+		"NotoSansDevanagari-Regular.ttf",
+		"NotoSansBengali-Regular.ttf",
+		"NotoSansTamil-Regular.ttf",
+		"NotoSansTelugu-Regular.ttf",
+		"NotoSansGujarati-Regular.ttf",
+		"NotoSansMalayalam-Regular.ttf",
+		"NotoSansGurmukhi-Regular.ttf",
+	},
+	"emoji":                     {"NotoEmoji-Regular.ttf"},
+	"cyrillic-greek-vietnamese": {"NotoSansExt-Regular.ttf"},
+	"symbols":                   {"NotoSansSymbols2-Regular.ttf"},
+	"math":                      {"NotoSansMath-Regular.ttf"},
+}
+
+func findFontsDir() string {
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "..", "fonts"),
+			filepath.Join(exeDir, "fonts"),
+		)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".banelit", "fonts"))
+	}
+	candidates = append(candidates, filepath.Join(repoRoot(), "assets", "fonts"))
+	for _, d := range candidates {
+		if info, err := os.Stat(filepath.Join(d, "NotoSansKR-Regular.ttf")); err == nil && !info.IsDir() {
+			return d
+		}
+	}
+	return filepath.Join(repoRoot(), "assets", "fonts")
+}
+
+func resolveFontPacks(fonts string, htmlBytes []byte, mods []moduleEntry) ([]string, bool) {
+	if fonts == "" {
+		return nil, false
+	}
+	if fonts == "all" {
+		return []string{
+			"cjk-jp", "cjk-sc", "cjk-tc", "cjk-kr", "arabic", "hebrew",
+			"thai", "indic", "emoji", "cyrillic-greek-vietnamese", "symbols", "math",
+		}, false
+	}
+	if fonts == "auto" {
+		return detectUsedFontPacks(htmlBytes, mods), false
+	}
+	var packs []string
+	seen := map[string]bool{}
+	sysFb := false
+	addPack := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			packs = append(packs, p)
+		}
+	}
+	for _, part := range strings.Split(fonts, ",") {
+		p := strings.TrimSpace(part)
+		switch p {
+		case "", "latin", "default":
+		case "system-fallback":
+			sysFb = true
+		case "cjk":
+			addPack("cjk-jp")
+			addPack("cjk-sc")
+			addPack("cjk-tc")
+			addPack("cjk-kr")
+		case "devanagari":
+			addPack("indic")
+		default:
+			addPack(p)
+		}
+	}
+	return packs, sysFb
+}
+
+func resolveFontFiles(fonts string, htmlBytes []byte, mods []moduleEntry) ([]string, bool, error) {
+	packs, sysFb := resolveFontPacks(fonts, htmlBytes, mods)
+	if len(packs) == 0 {
+		return nil, sysFb, nil
+	}
+	fontsDir := findFontsDir()
+	var files []string
+	seen := map[string]bool{}
+	for _, p := range packs {
+		for _, fname := range packFontFileMap[p] {
+			full := filepath.Join(fontsDir, fname)
+			if _, err := os.Stat(full); err != nil {
+				return nil, false, fmt.Errorf("missing font pack file %s (pack %q): %w", full, p, err)
+			}
+			if !seen[full] {
+				seen[full] = true
+				files = append(files, full)
+			}
+		}
+	}
+	return files, sysFb, nil
+}
+
+func resolveRuntimeBinary(target string) (string, error) {
+	hostTarget := runtime.GOOS + "-" + runtime.GOARCH
+	if target == "" {
+		target = hostTarget
+	}
+	ext := ""
+	if strings.HasPrefix(target, "windows-") {
+		ext = ".exe"
+	}
+	if target == hostTarget {
+		if exe, err := os.Executable(); err == nil {
+			cand := filepath.Join(filepath.Dir(exe), "banelit-runtime"+ext)
+			if _, err := os.Stat(cand); err == nil {
+				return cand, nil
+			}
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			cand := filepath.Join(home, ".banelit", "bin", "banelit-runtime"+ext)
+			if _, err := os.Stat(cand); err == nil {
+				return cand, nil
+			}
+		}
+		if _, err := os.Stat(filepath.Join(repoRoot(), "Cargo.toml")); err == nil {
+			if err := runCmd("cargo", "build", "--release", "-p", "banelit-cli"); err != nil {
+				return "", err
+			}
+			return filepath.Join(repoRoot(), "target", "release", "banelit"+ext), nil
+		}
+	}
+	return downloadVerifiedRuntime(target, ext)
+}
+
+func releaseBaseURL() (string, string, error) {
+	if base := strings.TrimRight(os.Getenv("BANELIT_RELEASE_BASE_URL"), "/"); base != "" {
+		return base, "custom", nil
+	}
+	ver := os.Getenv("BANELIT_VERSION")
+	if ver == "" && cliVersion != "" && cliVersion != "dev" {
+		ver = cliVersion
+	}
+	if ver == "" {
+		resp, err := http.Get("https://api.github.com/repos/KitiLab/BaneLit/releases?per_page=1")
+		if err != nil {
+			return "", "", fmt.Errorf("failed to query latest release: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return "", "", fmt.Errorf("GitHub releases API returned %d", resp.StatusCode)
+		}
+		var rels []struct {
+			TagName string `json:"tag_name"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil || len(rels) == 0 {
+			return "", "", fmt.Errorf("no releases found for KitiLab/BaneLit")
+		}
+		ver = rels[0].TagName
+	}
+	return "https://github.com/KitiLab/BaneLit/releases/download/" + ver, ver, nil
+}
+
+func httpGetBytes(url string) ([]byte, error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("GET %s returned HTTP %d", url, resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+func verifySHA256FromSums(sumsBytes []byte, assetName string, data []byte) error {
+	sum := sha256.Sum256(data)
+	got := hex.EncodeToString(sum[:])
+	for _, line := range strings.Split(string(sumsBytes), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") == assetName {
+			if !strings.EqualFold(fields[0], got) {
+				return fmt.Errorf("checksum mismatch for %s: got %s want %s", assetName, got, fields[0])
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("asset %s not listed in SHA256SUMS", assetName)
+}
+
+func downloadVerifiedRuntime(target, ext string) (string, error) {
+	switch target {
+	case "darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64", "windows-amd64":
+	default:
+		return "", fmt.Errorf("unsupported target %q (supported: darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, windows-amd64)", target)
+	}
+	base, ver, err := releaseBaseURL()
+	if err != nil {
+		return "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	cacheDir := filepath.Join(home, ".banelit", "runtimes", ver)
+	assetName := "banelit-runtime-" + target + ext
+	cached := filepath.Join(cacheDir, assetName)
+	if _, err := os.Stat(cached); err == nil {
+		return cached, nil
+	}
+	sumsBytes, err := httpGetBytes(base + "/SHA256SUMS")
+	if err != nil {
+		return "", fmt.Errorf("download SHA256SUMS: %w", err)
+	}
+	binBytes, err := httpGetBytes(base + "/" + assetName)
+	if err != nil {
+		return "", fmt.Errorf("download %s: %w", assetName, err)
+	}
+	if err := verifySHA256FromSums(sumsBytes, assetName, binBytes); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return "", err
+	}
+	tmp := cached + ".tmp"
+	if err := os.WriteFile(tmp, binBytes, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, cached); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return cached, nil
+}
+
+func cmdUninstall() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, ".banelit")
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		fmt.Println("banelit is not installed in", dir)
+		return nil
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	fmt.Println("uninstalled", dir)
+	return nil
+}
+
 func cmdDev(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool dev <app.html> [--fonts cjk]")
+		return fmt.Errorf("usage: banelit dev <app.html> [--fonts <pack,...|auto|all|system-fallback>]")
 	}
 	appPath := args[0]
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
@@ -375,21 +644,41 @@ func cmdDev(args []string) error {
 			fmt.Fprintln(os.Stderr, w)
 		}
 	}
-	features := cargoFeaturesForFonts(fonts, rawHTML, mods)
+	fontFiles, sysFb, err := resolveFontFiles(fonts, rawHTML, mods)
+	if err != nil {
+		return err
+	}
+	runtimeBin := ""
+	if exe, err := os.Executable(); err == nil {
+		cand := filepath.Join(filepath.Dir(exe), "banelit-runtime")
+		if runtime.GOOS == "windows" {
+			cand += ".exe"
+		}
+		if _, err := os.Stat(cand); err == nil {
+			runtimeBin = cand
+		}
+	}
 	appDir := filepath.Dir(appPath)
 	for {
 		lastMod, err := dirMaxModTime(appDir)
 		if err != nil {
 			return err
 		}
-		cargoArgs := []string{"run", "-p", "banelit-cli"}
-		if features != "" {
-			cargoArgs = append(cargoArgs, "--features", features)
+		var cmd *exec.Cmd
+		if runtimeBin != "" {
+			cmd = exec.Command(runtimeBin, "run", appPath)
+		} else {
+			cmd = exec.Command("cargo", "run", "-p", "banelit-cli", "--", "run", appPath)
+			cmd.Dir = repoRoot()
 		}
-		cargoArgs = append(cargoArgs, "--", "run", appPath)
-		cmd := exec.Command("cargo", cargoArgs...)
-		cmd.Dir = repoRoot()
-		cmd.Env = append(os.Environ(), "BANELIT_DEV=1")
+		env := append(os.Environ(), "BANELIT_DEV=1")
+		if len(fontFiles) > 0 {
+			env = append(env, "BANELIT_FONT_FILES="+strings.Join(fontFiles, string(os.PathListSeparator)))
+		}
+		if sysFb {
+			env = append(env, "BANELIT_SYSTEM_FALLBACK=1")
+		}
+		cmd.Env = env
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
@@ -414,7 +703,7 @@ func cmdDev(args []string) error {
 	}
 }
 
-func buildBundledBytes(appPath, fonts string) ([]byte, error) {
+func buildBundledBytes(appPath, fonts, target string) ([]byte, error) {
 	rawBytes, err := os.ReadFile(appPath)
 	if err != nil {
 		return nil, err
@@ -431,20 +720,20 @@ func buildBundledBytes(appPath, fonts string) ([]byte, error) {
 	for _, w := range collectMissingGlyphWarnings(appPath, appBytes, mods, fonts) {
 		fmt.Fprintln(os.Stderr, w)
 	}
-	cargoArgs := []string{"build", "--release", "-p", "banelit-cli"}
-	if features := cargoFeaturesForFonts(fonts, appBytes, mods); features != "" {
-		cargoArgs = append(cargoArgs, "--features", features)
-	}
-	if err := runCmd("cargo", cargoArgs...); err != nil {
+	fontFiles, sysFb, err := resolveFontFiles(fonts, appBytes, mods)
+	if err != nil {
 		return nil, err
 	}
-	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
+	baseBin, err := resolveRuntimeBinary(target)
+	if err != nil {
+		return nil, err
+	}
 	binBytes, err := os.ReadFile(baseBin)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(mods) == 0 {
+	if len(mods) == 0 && len(fontFiles) == 0 && !sysFb {
 		var footer [16]byte
 		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
 		copy(footer[8:16], appFooterMagic)
@@ -457,26 +746,63 @@ func buildBundledBytes(appPath, fonts string) ([]byte, error) {
 	}
 	var modsBuf []byte
 	var u32 [4]byte
-	binary.LittleEndian.PutUint32(u32[:], uint32(len(mods)))
-	modsBuf = append(modsBuf, u32[:]...)
-	for _, m := range mods {
-		nb := []byte(m.name)
-		binary.LittleEndian.PutUint32(u32[:], uint32(len(nb)))
+	if len(mods) > 0 {
+		binary.LittleEndian.PutUint32(u32[:], uint32(len(mods)))
 		modsBuf = append(modsBuf, u32[:]...)
-		modsBuf = append(modsBuf, nb...)
-		binary.LittleEndian.PutUint32(u32[:], uint32(len(m.code)))
-		modsBuf = append(modsBuf, u32[:]...)
-		modsBuf = append(modsBuf, m.code...)
+		for _, m := range mods {
+			nb := []byte(m.name)
+			binary.LittleEndian.PutUint32(u32[:], uint32(len(nb)))
+			modsBuf = append(modsBuf, u32[:]...)
+			modsBuf = append(modsBuf, nb...)
+			binary.LittleEndian.PutUint32(u32[:], uint32(len(m.code)))
+			modsBuf = append(modsBuf, u32[:]...)
+			modsBuf = append(modsBuf, m.code...)
+		}
 	}
-	var footer [24]byte
-	binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
-	binary.LittleEndian.PutUint64(footer[8:16], uint64(len(modsBuf)))
-	copy(footer[16:24], pkgFooterMagic)
+	if len(fontFiles) == 0 && !sysFb {
+		var footer [24]byte
+		binary.LittleEndian.PutUint64(footer[0:8], uint64(len(appBytes)))
+		binary.LittleEndian.PutUint64(footer[8:16], uint64(len(modsBuf)))
+		copy(footer[16:24], pkgFooterMagic)
 
-	out := make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+24)
+		out := make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+24)
+		out = append(out, binBytes...)
+		out = append(out, appBytes...)
+		out = append(out, modsBuf...)
+		out = append(out, footer[:]...)
+		return out, nil
+	}
+
+	var fontsBuf []byte
+	if len(fontFiles) > 0 {
+		binary.LittleEndian.PutUint32(u32[:], uint32(len(fontFiles)))
+		fontsBuf = append(fontsBuf, u32[:]...)
+		for _, fp := range fontFiles {
+			fb, err := os.ReadFile(fp)
+			if err != nil {
+				return nil, err
+			}
+			binary.LittleEndian.PutUint32(u32[:], uint32(len(fb)))
+			fontsBuf = append(fontsBuf, u32[:]...)
+			fontsBuf = append(fontsBuf, fb...)
+		}
+	}
+	var flags uint32
+	if sysFb {
+		flags |= 1
+	}
+	var footer [36]byte
+	binary.LittleEndian.PutUint32(footer[0:4], flags)
+	binary.LittleEndian.PutUint64(footer[4:12], uint64(len(appBytes)))
+	binary.LittleEndian.PutUint64(footer[12:20], uint64(len(modsBuf)))
+	binary.LittleEndian.PutUint64(footer[20:28], uint64(len(fontsBuf)))
+	copy(footer[28:36], pkg2FooterMagic)
+
+	out := make([]byte, 0, len(binBytes)+len(appBytes)+len(modsBuf)+len(fontsBuf)+36)
 	out = append(out, binBytes...)
 	out = append(out, appBytes...)
 	out = append(out, modsBuf...)
+	out = append(out, fontsBuf...)
 	out = append(out, footer[:]...)
 	return out, nil
 }
@@ -501,7 +827,7 @@ func dirMaxModTime(dir string) (time.Time, error) {
 
 func cmdBuild(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool build <app.html> [--fonts cjk] [-o <out>]")
+		return fmt.Errorf("usage: banelit build <app.html> [--fonts <pack,...|auto|all>] [--target <os-arch>] [-o <out>]")
 	}
 	appPath := args[0]
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
@@ -509,6 +835,7 @@ func cmdBuild(args []string) error {
 	}
 	outPath := "app-bin"
 	cliFonts := ""
+	target := ""
 	for i := 1; i < len(args); i++ {
 		if args[i] == "-o" && i+1 < len(args) {
 			outPath = args[i+1]
@@ -518,13 +845,18 @@ func cmdBuild(args []string) error {
 			i++
 		} else if strings.HasPrefix(args[i], "--fonts=") {
 			cliFonts = strings.TrimPrefix(args[i], "--fonts=")
+		} else if args[i] == "--target" && i+1 < len(args) {
+			target = args[i+1]
+			i++
+		} else if strings.HasPrefix(args[i], "--target=") {
+			target = strings.TrimPrefix(args[i], "--target=")
 		}
 	}
 	fonts, err := resolveFontsOption(appPath, cliFonts)
 	if err != nil {
 		return err
 	}
-	out, err := buildBundledBytes(appPath, fonts)
+	out, err := buildBundledBytes(appPath, fonts, target)
 	if err != nil {
 		return err
 	}
@@ -548,6 +880,7 @@ func cmdPackage(args []string) error {
 	format := ""
 	outDir := "dist"
 	cliFonts := ""
+	target := ""
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
 		case "--name":
@@ -558,6 +891,11 @@ func cmdPackage(args []string) error {
 		case "--os":
 			if i+1 < len(args) {
 				targetOS = args[i+1]
+				i++
+			}
+		case "--target":
+			if i+1 < len(args) {
+				target = args[i+1]
 				i++
 			}
 		case "--format":
@@ -578,14 +916,21 @@ func cmdPackage(args []string) error {
 		default:
 			if strings.HasPrefix(args[i], "--fonts=") {
 				cliFonts = strings.TrimPrefix(args[i], "--fonts=")
+			} else if strings.HasPrefix(args[i], "--target=") {
+				target = strings.TrimPrefix(args[i], "--target=")
 			}
+		}
+	}
+	if target != "" {
+		if osPart, _, ok := strings.Cut(target, "-"); ok {
+			targetOS = osPart
 		}
 	}
 	fonts, err := resolveFontsOption(appPath, cliFonts)
 	if err != nil {
 		return err
 	}
-	bundled, err := buildBundledBytes(appPath, fonts)
+	bundled, err := buildBundledBytes(appPath, fonts, target)
 	if err != nil {
 		return err
 	}

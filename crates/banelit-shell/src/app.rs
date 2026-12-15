@@ -56,6 +56,22 @@ struct ScrollbarGeom {
 }
 
 impl BaneLitApp {
+    pub fn add_fonts(
+        &mut self,
+        fonts: Vec<Vec<u8>>,
+        system_fallback: bool,
+    ) -> std::result::Result<(), String> {
+        for bytes in fonts {
+            self.font.add_font_bytes(bytes)?;
+        }
+        if system_fallback {
+            self.font.enable_system_fallback();
+        }
+        self.dirty_layout = true;
+        self.dirty_paint = true;
+        Ok(())
+    }
+
     pub fn from_html(
         file: &str,
         html: &str,
