@@ -45,6 +45,21 @@ impl PermissionPolicy {
         }
     }
 
+    /// Default permissions granted to both dev (`run`, `test`, `dev`) and packaged apps.
+    pub const fn packaged_app() -> Self {
+        Self {
+            storage: true,
+            clipboard: false,
+            filesystem: false,
+            network: false,
+            menu: false,
+            tray: false,
+            windows: false,
+            notifications: false,
+            allowed_hosts: Vec::new(),
+        }
+    }
+
     pub fn is_host_allowed(&self, url_str: &str) -> bool {
         if !self.network || self.allowed_hosts.is_empty() {
             return false;

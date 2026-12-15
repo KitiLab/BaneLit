@@ -21,10 +21,7 @@ fn main() {
             let storage_path = env::current_exe()
                 .unwrap_or_else(|_| PathBuf::from("app"))
                 .with_extension("storage.tsv");
-            let perms = banelit_core::permissions::PermissionPolicy {
-                storage: true,
-                ..Default::default()
-            };
+            let perms = banelit_core::permissions::PermissionPolicy::packaged_app();
             let mut app = BaneLitApp::from_html_with_modules(
                 "embedded.html",
                 &html,

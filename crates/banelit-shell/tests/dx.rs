@@ -547,7 +547,8 @@ fn filedrop_and_autostart_respect_permissions() {
     window.addEventListener("filedrop", (e) => {
       document.getElementById("out").textContent = e.path;
     });
-    document.getElementById("out").setAttribute("data-auto", app.setAutoStart("Demo", true));
+    let msg = (() => { try { return app.setAutoStart("Demo", true); } catch (e) { return e.message; } })();
+    document.getElementById("out").setAttribute("data-auto", msg);
   </script>
 </body></html>"#;
     let storage = std::env::temp_dir().join("banelit_drop_test.storage.tsv");
@@ -562,9 +563,12 @@ fn filedrop_and_autostart_respect_permissions() {
     )
     .unwrap();
     let out = app.state.doc.get_element_by_id("out").unwrap();
-    assert_eq!(
-        app.state.doc.get_attribute(out, "data-auto"),
-        Some("permission denied")
+    assert!(
+        app.state
+            .doc
+            .get_attribute(out, "data-auto")
+            .unwrap()
+            .contains("permission denied")
     );
 
     // Denied by default -> filedrop must not fire
@@ -773,4 +777,42 @@ fn cjk_typing_in_svelte_vue_and_preact_apps() {
             );
         }
     }
+}
+
+#[test]
+fn dev_mode_grants_packaged_permissions_and_denied_calls_throw() {
+    let html = r#"<!DOCTYPE html><html><body>
+      <div id="out"></div>
+      <script>
+        localStorage.setItem("devkey", "ok");
+        let clipErr = "";
+        try { clipboard.readText(); } catch (e) { clipErr = e.message; }
+        document.getElementById("out").textContent = localStorage.getItem("devkey") + "|" + clipErr;
+      </script>
+    </body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_dev_perms_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let app = BaneLitApp::from_html(
+        "dev_perms.html",
+        html,
+        storage.clone(),
+        400,
+        200,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let out = app.state.doc.get_element_by_id("out").unwrap();
+    let tid = app.state.doc.node(out).children[0];
+    let text = match &app.state.doc.node(tid).kind {
+        banelit_core::dom::NodeKind::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    assert!(text.starts_with("ok|permission denied: clipboard.readText"));
+    assert!(
+        app.state
+            .console_logs
+            .iter()
+            .any(|l| l.contains("permission denied: clipboard.readText"))
+    );
+    let _ = std::fs::remove_file(&storage);
 }
