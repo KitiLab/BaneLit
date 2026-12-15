@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TauriSnippetVault",
+  "version": "0.1.0",
+  "identifier": "com.banelit.taurisnippetvault",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Tauri Snippet Vault",
+        "width": 1280,
+        "height": 720
+      }
+    ]
+  }
+}

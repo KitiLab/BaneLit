@@ -123,30 +123,40 @@ flowchart LR
 
 ---
 
-## 基准测试（Notes 应用，macOS）
+## 基准测试（macOS，干净环境）
 
-- **测试机器**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz，macOS 26.7.3（`x86_64`），`1280x720` `.app` 应用包。
-- **版本**：BaneLit `1.0.0-rc.1`（`rustc 1.100.1`）、Tauri `2`（`WKWebView`）、Electron `35.7.5`（`Chromium`）。
-- **方法**：Release 构建，交替顺序运行 10 次，从外部 `Popen` 计时至首帧笔记列表渲染完成（`NOTES_VISIBLE`），`footprint` 统计所有子进程/辅助进程总和（[bench/REPORT.md](bench/REPORT.md)）。
+### Notes 应用
 
 | 指标 | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app 包体积** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **首次启动（第 1 次）** | **319.38 ms** | 1038.24 ms | 844.20 ms |
-| **重复启动（第 2–10 次中位数）** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
-| **内存占用（全部进程）** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
-| **空闲 CPU（稳定 5 秒）** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
+| **.app 包体积** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **首次启动（第 1 次）** | **380.63 ms** | 2115.39 ms | 819.80 ms |
+| **重复启动（第 2–10 次中位数）** | **292.82 ms** `[287.55..298.36]` | 686.04 ms `[666.80..700.48]` | 672.10 ms `[660.50..692.60]` |
+| **内存占用（全部进程）** | **25.0 MB** `[25.0..25.0]` | 65.4 MB `[52.2..66.3]` | 96.0 MB `[95.0..96.0]` |
+| **空闲 CPU（30 秒窗口）** | **0.03%** `[0.03..12.67]` | 0.17% `[0.13..1.30]` | 0.09% `[0.07..1.03]` |
+
+### Snippet Vault 应用
+
+| 指标 | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **.app 包体积** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **首次启动（第 1 次）** | **320.13 ms** | 857.33 ms | 661.95 ms |
+| **重复启动（第 2–10 次中位数）** | **318.39 ms** `[315.26..322.16]` | 696.35 ms `[688.12..701.65]` | 690.70 ms `[664.52..696.54]` |
+| **内存占用（全部进程）** | **25.0 MB** `[25.0..25.0]` | 64.4 MB `[58.4..67.5]` | 101.0 MB `[100.0..101.0]` |
+| **空闲 CPU（30 秒窗口）** | **0.03%** `[0.00..1.03]` | 0.17% `[0.10..0.17]` | 0.10% `[0.07..0.17]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
 ![Memory Footprint](bench/charts/footprint.svg)
 ![Idle CPU](bench/charts/idle_cpu.svg)
+![Snippet Vault Bundle Size](bench/charts/snippet_size.svg)
+![Snippet Vault Cold Start](bench/charts/snippet_cold_start.svg)
+![Snippet Vault Memory Footprint](bench/charts/snippet_footprint.svg)
+![Snippet Vault Idle CPU](bench/charts/snippet_idle_cpu.svg)
 
-### 基准测试局限性
-- 仅在一台 Intel Mac 上测量；尚未测试 ARM64 Mac、Linux 和 Windows。
-- `BaneLitNotes.app` 重复冷启动（`301.05 ms`）虽快于 Electron/Tauri，但受限于 macOS `winit` `EventLoop` 与 WindowServer 启动开销，**仍高于 `< 100 ms` 目标**。
-- `TauriNotes.app` 未包含 `.icns` 图标。
-- BaneLit 10,000 行虚拟列表滚动测试（`banelit bench-rows 10000`）：`p99 = 2.33 ms`。
+### 测试方法与局限性
+- **仅在一台 Intel Mac（`i5-10210U`，`x86_64`）与单一系统版本（`macOS 26.7.3`）上测量**：结果不可与其他机器或操作系统直接对比。
+- BaneLit `v0.9.0-beta.2`（公开 `install.sh` 安装）、Tauri `2.13.1`、Electron `35.7.5`；每个应用交替运行 10 次，30 秒空闲 CPU 窗口，原始数据见 `bench/results/2026-12-15.csv`（[bench/REPORT.md](bench/REPORT.md)）。
 
 ---
 

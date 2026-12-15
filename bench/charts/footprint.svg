@@ -1,21 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="380" viewBox="0 0 720 380">
 <rect width="100%" height="100%" fill="#ffffff"/>
-<text x="70" y="26" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#1a202c">Memory Footprint (All Processes)</text>
+<text x="70" y="26" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#1a202c">Notes App — Memory Footprint (All Processes)</text>
 <text x="70" y="44" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4a5568">lower is better (MB)</text>
 <line x1="70" y1="265" x2="680" y2="265" stroke="#cbd5e0" stroke-width="1"/>
 <rect x="121.7" y="220.2" width="100.0" height="44.8" rx="4" fill="#2b6cb0"/>
-<text x="171.7" y="204.2" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">25.00 MB</text>
-<text x="171.7" y="216.2" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[25.00..26.00]</text>
+<text x="171.7" y="214.2" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">25.00 MB</text>
 <text x="171.7" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">BaneLit</text>
-<rect x="325.0" y="162.3" width="100.0" height="102.7" rx="4" fill="#dd6b20"/>
-<text x="375.0" y="146.3" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">57.32 MB</text>
-<text x="375.0" y="158.3" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[54.38..66.68]</text>
+<rect x="325.0" y="147.9" width="100.0" height="117.1" rx="4" fill="#dd6b20"/>
+<text x="375.0" y="131.9" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">65.38 MB</text>
+<text x="375.0" y="143.9" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[52.21..66.30]</text>
 <text x="375.0" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">Tauri v2</text>
 <rect x="528.3" y="93.0" width="100.0" height="172.0" rx="4" fill="#718096"/>
 <text x="578.3" y="77.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="600" fill="#1a202c">96.00 MB</text>
-<text x="578.3" y="89.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[96.00..97.00]</text>
+<text x="578.3" y="89.0" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="#4a5568">[95.00..96.00]</text>
 <text x="578.3" y="285" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#2d3748">Electron</text>
-<text x="20" y="318" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Versions: BaneLit 0.1.0 (Rust 1.100.1) | Tauri 2 (WKWebView) | Electron 35.7.5 (Chromium)</text>
+<text x="20" y="318" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Versions: BaneLit v0.9.0-beta.2 | Tauri 2.13.1 (WKWebView) | Electron 35.7.5 (Chromium)</text>
 <text x="20" y="334" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Machine: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz | macOS 26.7.3 (x86_64) | 1280x720 .app bundles</text>
-<text x="20" y="350" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Method: external Popen->NOTES_VISIBLE, alternating order, 10 runs (repeats 2..10 median [min..max])</text>
+<text x="20" y="350" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#718096">Method: external Popen->NOTES_VISIBLE, alternating order, 10 runs, 30s idle window</text>
 </svg>

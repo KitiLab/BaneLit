@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Snippet Vault</title>
+<style>
+.app {
+  display: flex;
+  flex-direction: row;
+  width: 1280px;
+  height: 720px;
+  background-color: #f8fafc;
+  color: #1a202c;
+}
+.sidebar {
+  width: 320px;
+  background-color: #edf2f7;
+  padding: 16px;
+  border: 1px solid #cbd5e0;
+  overflow: hidden;
+}
+.main {
+  flex-grow: 1;
+  padding: 20px;
+}
+.toolbar {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.btn {
+  padding: 8px 12px;
+  background-color: #2b6cb0;
+  color: #ffffff;
+  border-radius: 6px;
+}
+.btn-danger {
+  padding: 8px 12px;
+  background-color: #c53030;
+  color: #ffffff;
+  border-radius: 6px;
+}
+.btn-secondary {
+  padding: 8px 12px;
+  background-color: #4a5568;
+  color: #ffffff;
+  border-radius: 6px;
+}
+.search-input {
+  display: block;
+  width: 286px;
+  height: 28px;
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+}
+.lang-select {
+  display: block;
+  width: 286px;
+  height: 28px;
+  margin-bottom: 8px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+}
+.snippet-scroll {
+  height: 540px;
+  overflow: scroll;
+}
+.snippet-item {
+  height: 24px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.snippet-selected {
+  border: 2px solid #2b6cb0;
+  background-color: #ebf8ff;
+}
+.row-inputs {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.title-input {
+  width: 440px;
+  height: 32px;
+  padding: 4px 8px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+  font-size: 16px;
+}
+.meta-input {
+  width: 240px;
+  height: 32px;
+  padding: 4px 8px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+  font-size: 14px;
+}
+.code-input {
+  display: block;
+  width: 900px;
+  height: 260px;
+  padding: 8px;
+  margin-bottom: 10px;
+  background-color: #ffffff;
+  color: #1a202c;
+  border: 1px solid #cbd5e0;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.code-preview {
+  width: 900px;
+  height: 180px;
+  padding: 10px;
+  margin-bottom: 10px;
+  background-color: #1a202c;
+  color: #edf2f7;
+  border-radius: 6px;
+  font-size: 12px;
+  overflow: hidden;
+}
+.status {
+  font-size: 13px;
+  color: #4a5568;
+  margin-bottom: 8px;
+}
+.hidden {
+  display: none;
+}
+.dialog-box {
+  padding: 16px;
+  background-color: #ffffff;
+  border: 2px solid #c53030;
+  border-radius: 6px;
+  margin-top: 8px;
+}
+</style>
+</head>
+<body>
+<div id="app-root" class="app">
+  <div class="sidebar">
+    <div class="toolbar">
+      <button id="new-btn" class="btn">New Snippet</button>
+      <button id="copy-btn" class="btn-secondary">Copy</button>
+    </div>
+    <input id="search-input" class="search-input" type="text" placeholder="Search snippets..." value="" />
+    <select id="lang-filter" class="lang-select">
+      <option value="all">All Languages</option>
+      <option value="rust">rust</option>
+      <option value="typescript">typescript</option>
+      <option value="sql">sql</option>
+      <option value="bash">bash</option>
+      <option value="python">python</option>
+    </select>
+    <div id="list-info" class="status">500 snippets</div>
+    <div id="snippet-list-scroll" class="snippet-scroll" data-virtual-height="15000" data-row-height="30"></div>
+  </div>
+  <div class="main">
+    <div class="row-inputs">
+      <input id="snip-title" class="title-input" type="text" placeholder="Snippet title" value="" />
+      <select id="snip-lang" class="meta-input">
+        <option value="rust">rust</option>
+        <option value="typescript">typescript</option>
+        <option value="sql">sql</option>
+        <option value="bash">bash</option>
+        <option value="python">python</option>
+      </select>
+      <input id="snip-tags" class="meta-input" type="text" placeholder="tags, comma-separated" value="" />
+    </div>
+    <textarea id="snip-code" class="code-input" placeholder="Paste or write code snippet..."></textarea>
+    <pre id="snip-preview" class="code-preview"></pre>
+    <div class="toolbar">
+      <button id="save-btn" class="btn">Save</button>
+      <button id="delete-btn" class="btn-danger">Delete</button>
+      <span id="status" class="status">Ready</span>
+    </div>
+    <dialog id="confirm-dialog" class="dialog-box">
+      <p>Delete this snippet?</p>
+      <div class="toolbar">
+        <button id="confirm-delete" class="btn-danger">Confirm</button>
+        <button id="cancel-delete" class="btn-secondary">Cancel</button>
+      </div>
+    </dialog>
+  </div>
+</div>
+<script>
+const VISIBLE_ROWS = 18;
+const ROW_H = 30;
+const LANGS = ["rust", "typescript", "sql", "bash", "python"];
+let snippets = [];
+let filtered = [];
+let selected = 0;
+let rowNodes = [];
+
+function seedCode(lang, idx) {
+  if (lang === "rust") return "fn snippet_" + idx + "(x: i32) -> i32 {\n    x.saturating_mul(2)\n}";
+  if (lang === "typescript") return "export function snippet" + idx + "(x: number): number {\n  return x * 2;\n}";
+  if (lang === "sql") return "SELECT id, title FROM snippets\nWHERE id = " + idx + ";";
+  if (lang === "bash") return "#!/usr/bin/env bash\necho \"snippet " + idx + "\"";
+  return "def snippet_" + idx + "(x: int) -> int:\n    return x * 2";
+}
+
+function loadSnippets() {
+  const raw = storage.getItem("snippets");
+  if (raw) {
+    snippets = JSON.parse(raw);
+  } else {
+    snippets = [];
+    for (let i = 1; i <= 500; i++) {
+      const lang = LANGS[(i - 1) % LANGS.length];
+      snippets.push({
+        title: "[" + lang + "] Snippet " + i,
+        lang: lang,
+        tags: lang + ", util",
+        code: seedCode(lang, i)
+      });
+    }
+    storage.setItem("snippets", JSON.stringify(snippets));
+  }
+}
+
+function initListDom() {
+  const list = document.getElementById("snippet-list-scroll");
+  for (let i = 0; i < VISIBLE_ROWS; i++) {
+    const item = document.createElement("div");
+    item.setAttribute("id", "row-" + i);
+    item.classList.add("snippet-item");
+    const slot = i;
+    item.addEventListener("click", () => {
+      const start = Math.floor(list.scrollTop / ROW_H);
+      const idx = filtered[start + slot];
+      if (idx !== undefined) selectSnippet(idx);
+    });
+    list.appendChild(item);
+    rowNodes.push(item);
+  }
+  list.addEventListener("scroll", () => renderList());
+}
+
+function updateFilter() {
+  const q = (document.getElementById("search-input").value || "").toLowerCase();
+  const lf = document.getElementById("lang-filter").value || "all";
+  filtered = [];
+  for (let i = 0; i < snippets.length; i++) {
+    const s = snippets[i];
+    if (lf !== "all" && s.lang !== lf) continue;
+    if (!q || s.title.toLowerCase().indexOf(q) !== -1 || s.tags.toLowerCase().indexOf(q) !== -1) {
+      filtered.push(i);
+    }
+  }
+  const list = document.getElementById("snippet-list-scroll");
+  list.setAttribute("data-virtual-height", String(filtered.length * ROW_H));
+  if (list.scrollTop > Math.max(0, filtered.length * ROW_H - 540)) {
+    list.scrollTop = 0;
+  }
+  renderList();
+}
+
+function renderList() {
+  const list = document.getElementById("snippet-list-scroll");
+  const start = Math.floor(list.scrollTop / ROW_H);
+  document.getElementById("list-info").textContent = filtered.length + " snippets";
+  for (let i = 0; i < VISIBLE_ROWS; i++) {
+    const idx = filtered[start + i];
+    const el = rowNodes[i];
+    if (idx === undefined) {
+      el.classList.add("hidden");
+    } else {
+      el.classList.remove("hidden");
+      el.textContent = snippets[idx].title;
+      if (idx === selected) {
+        el.classList.add("snippet-selected");
+      } else {
+        el.classList.remove("snippet-selected");
+      }
+    }
+  }
+}
+
+function selectSnippet(idx) {
+  if (idx < 0 || idx >= snippets.length) return;
+  selected = idx;
+  const s = snippets[idx];
+  document.getElementById("snip-title").value = s.title;
+  document.getElementById("snip-lang").value = s.lang;
+  document.getElementById("snip-tags").value = s.tags;
+  document.getElementById("snip-code").value = s.code;
+  document.getElementById("snip-preview").textContent = s.code;
+  document.getElementById("status").textContent = "Editing: " + s.title;
+  renderList();
+}
+
+document.getElementById("search-input").addEventListener("input", () => {
+  document.getElementById("snippet-list-scroll").scrollTop = 0;
+  updateFilter();
+});
+document.getElementById("lang-filter").addEventListener("change", () => {
+  document.getElementById("snippet-list-scroll").scrollTop = 0;
+  updateFilter();
+});
+document.getElementById("snip-code").addEventListener("input", () => {
+  document.getElementById("snip-preview").textContent = document.getElementById("snip-code").value;
+});
+document.getElementById("new-btn").addEventListener("click", () => {
+  snippets.unshift({ title: "[rust] New Snippet", lang: "rust", tags: "new", code: "fn main() {}" });
+  storage.setItem("snippets", JSON.stringify(snippets));
+  updateFilter();
+  selectSnippet(0);
+  document.getElementById("status").textContent = "Created";
+});
+document.getElementById("save-btn").addEventListener("click", () => {
+  if (!snippets[selected]) return;
+  snippets[selected].title = document.getElementById("snip-title").value;
+  snippets[selected].lang = document.getElementById("snip-lang").value;
+  snippets[selected].tags = document.getElementById("snip-tags").value;
+  snippets[selected].code = document.getElementById("snip-code").value;
+  document.getElementById("snip-preview").textContent = snippets[selected].code;
+  storage.setItem("snippets", JSON.stringify(snippets));
+  updateFilter();
+  document.getElementById("status").textContent = "Saved";
+});
+document.getElementById("copy-btn").addEventListener("click", () => {
+  if (typeof clipboard !== "undefined" && clipboard.writeText) {
+    clipboard.writeText(document.getElementById("snip-code").value);
+    document.getElementById("status").textContent = "Copied";
+  }
+});
+document.getElementById("delete-btn").addEventListener("click", () => {
+  document.getElementById("confirm-dialog").setAttribute("open", "true");
+});
+document.getElementById("cancel-delete").addEventListener("click", () => {
+  document.getElementById("confirm-dialog").removeAttribute("open");
+});
+document.getElementById("confirm-delete").addEventListener("click", () => {
+  snippets.splice(selected, 1);
+  if (selected >= snippets.length) selected = Math.max(0, snippets.length - 1);
+  storage.setItem("snippets", JSON.stringify(snippets));
+  updateFilter();
+  if (snippets.length) selectSnippet(selected);
+  document.getElementById("confirm-dialog").removeAttribute("open");
+  document.getElementById("status").textContent = "Deleted";
+});
+
+loadSnippets();
+initListDom();
+updateFilter();
+if (snippets.length) selectSnippet(0);
+</script>
+</body>
+</html>
