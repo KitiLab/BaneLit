@@ -390,6 +390,7 @@ pub fn run_window(
         .map_err(|e| format!("event loop: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
+    let resolved_title = app.document_title().unwrap_or_else(|| title.to_string());
     let mut runner = ShellRunner {
         app,
         window: None,
@@ -399,7 +400,7 @@ pub fn run_window(
         modifiers: ModifiersState::default(),
         cursor_pos: (0, 0),
         record_path,
-        title: title.to_string(),
+        title: resolved_title,
         launched_at: Instant::now(),
         t_resumed: None,
         printed_startup: false,

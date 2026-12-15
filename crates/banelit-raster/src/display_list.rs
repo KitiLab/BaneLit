@@ -88,7 +88,7 @@ pub fn build_display_list_scaled(
     scale: Fx,
 ) -> DisplayList {
     let mut dl = DisplayList::default();
-    emit_box(None, styles, root, 0, scroll_offsets, scale, &mut dl);
+    emit_box(None, styles, root, 0, scroll_offsets, scale, false, &mut dl);
     dl
 }
 
@@ -100,7 +100,37 @@ pub fn build_display_list_with_doc(
     scale: Fx,
 ) -> DisplayList {
     let mut dl = DisplayList::default();
-    emit_box(Some(doc), styles, root, 0, scroll_offsets, scale, &mut dl);
+    emit_box(
+        Some(doc),
+        styles,
+        root,
+        0,
+        scroll_offsets,
+        scale,
+        false,
+        &mut dl,
+    );
+    dl
+}
+
+pub fn build_display_list_for_shell(
+    doc: &Document,
+    styles: &[ComputedStyle],
+    root: &LayoutBox,
+    scroll_offsets: &BTreeMap<NodeId, i32>,
+    scale: Fx,
+) -> DisplayList {
+    let mut dl = DisplayList::default();
+    emit_box(
+        Some(doc),
+        styles,
+        root,
+        0,
+        scroll_offsets,
+        scale,
+        true,
+        &mut dl,
+    );
     dl
 }
 
@@ -113,6 +143,7 @@ fn scale_px(v: Fx, scale: Fx) -> i32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_box(
     doc: Option<&Document>,
     styles: &[ComputedStyle],
@@ -120,6 +151,7 @@ fn emit_box(
     parent_scroll_y: i32,
     scroll_offsets: &BTreeMap<NodeId, i32>,
     scale: Fx,
+    skip_form_text: bool,
     dl: &mut DisplayList,
 ) {
     let style = b.node.map(|id| &styles[id.0]);
@@ -453,7 +485,7 @@ fn emit_box(
             } else {
                 (String::new(), false)
             };
-            if !shown.is_empty() {
+            if !skip_form_text && !shown.is_empty() {
                 let fs = style
                     .map(|s| s.font_size)
                     .unwrap_or_else(|| Fx::from_int(14));
@@ -501,7 +533,10 @@ fn emit_box(
         }
     }
 
-    if visible {
+    let is_textarea = doc.zip(b.node).is_some_and(
+        |(d, nid)| matches!(&d.node(nid).kind, NodeKind::Element(el) if el.tag == "textarea"),
+    );
+    if visible && !is_textarea {
         for line in &b.lines {
             for run in &line.runs {
                 let run_st = &styles[run.node.0];
@@ -545,26 +580,29 @@ fn emit_box(
         }
     }
 
-    let mut order: Vec<(i32, usize)> = b
-        .children
-        .iter()
-        .enumerate()
-        .map(|(idx, ch)| {
-            let z = ch.node.map(|n| styles[n.0].z_index).unwrap_or(0);
-            (z, idx)
-        })
-        .collect();
-    order.sort_by_key(|&(z, idx)| (z, idx));
-    for (_, idx) in order {
-        emit_box(
-            doc,
-            styles,
-            &b.children[idx],
-            child_scroll_y,
-            scroll_offsets,
-            scale,
-            dl,
-        );
+    if !is_textarea {
+        let mut order: Vec<(i32, usize)> = b
+            .children
+            .iter()
+            .enumerate()
+            .map(|(idx, ch)| {
+                let z = ch.node.map(|n| styles[n.0].z_index).unwrap_or(0);
+                (z, idx)
+            })
+            .collect();
+        order.sort_by_key(|&(z, idx)| (z, idx));
+        for (_, idx) in order {
+            emit_box(
+                doc,
+                styles,
+                &b.children[idx],
+                child_scroll_y,
+                scroll_offsets,
+                scale,
+                skip_form_text,
+                dl,
+            );
+        }
     }
 
     if clipped {
@@ -685,5 +723,43 @@ pub fn rasterize(dl: &DisplayList, fb: &mut Framebuffer, font: &mut EmbeddedFont
                 render_svg_clipped(fb, scene, *x, *y, *w, *h, clip);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use banelit_core::css::{InteractionState, cascade};
+    use banelit_core::html::parse_html;
+    use banelit_layout::layout_document;
+
+    #[test]
+    fn shell_display_list_skips_input_and_textarea_text_to_prevent_double_paint() {
+        let html = r#"<html><body>
+            <input id="i" value="Alpha" />
+            <textarea id="t">Beta</textarea>
+            <select id="s"><option value="rust">rust</option></select>
+        </body></html>"#;
+        let doc = parse_html("test.html", html).unwrap();
+        let font = EmbeddedFont::new();
+        let styles = cascade(&doc, &[], &InteractionState::default());
+        let root =
+            layout_document(&doc, &styles, Fx::from_int(800), Fx::from_int(600), &font).unwrap();
+        let empty = BTreeMap::new();
+
+        let headless_dl = build_display_list_with_doc(&doc, &styles, &root, &empty, Fx::ONE);
+        let shell_dl = build_display_list_for_shell(&doc, &styles, &root, &empty, Fx::ONE);
+
+        let texts = |dl: &DisplayList| -> Vec<String> {
+            dl.items
+                .iter()
+                .filter_map(|it| match it {
+                    DisplayItem::DrawText { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(texts(&headless_dl), vec!["Alpha", "Beta", "rust", "v"]);
+        assert_eq!(texts(&shell_dl), vec!["rust", "v"]);
     }
 }

@@ -859,3 +859,21 @@ line2</pre>
     assert_eq!(lp.lines.len(), 2);
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn document_title_extracts_html_title() {
+    let html = "<!DOCTYPE html><html><head><title>Snippet Vault</title></head><body><div>hi</div></body></html>";
+    let storage =
+        std::env::temp_dir().join(format!("banelit_title_test_{}.tsv", std::process::id()));
+    let app = BaneLitApp::from_html(
+        "t.html",
+        html,
+        storage.clone(),
+        400,
+        300,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    assert_eq!(app.document_title().as_deref(), Some("Snippet Vault"));
+    let _ = std::fs::remove_file(&storage);
+}
