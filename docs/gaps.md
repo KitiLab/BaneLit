@@ -74,5 +74,5 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
   - `cursor` now supported; remaining CSS gaps tracked in `docs/porting.md` (`window`, `location`, `localStorage`).
 - **Unmodified Preact 10.25.4, Vue 3.5.13, and Svelte 4.2.19**:
   - `apps/preact-todo/` (`preact` + `hooks`), `apps/react-app/` (`preact/compat` + zero-Node `.jsx`), `apps/vue-todo/` (`vue.esm-browser.prod.js` template compiler + reactivity), and `apps/svelte-app/` (`svelte/internal` compiled component) all run end-to-end (add, toggle, delete).
-  - Remaining gaps: native menus/tray/multi-window, global shortcuts, `.msi` installer, and media (`<canvas>`, transitions, audio/video).
+  - Remaining gaps: native menus/tray/multi-window, global shortcuts, `.msi` installer, CSS transitions/animations, audio/video, and live DevTools UI.
 

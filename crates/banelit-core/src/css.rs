@@ -239,6 +239,8 @@ pub struct ComputedStyle {
     pub left: Option<SizeValue>,
     pub z_index: i32,
     pub box_shadow: Option<BoxShadow>,
+    pub translate_x: Fx,
+    pub translate_y: Fx,
     pub vars: BTreeMap<String, String>,
     pub overflow: Overflow,
     pub visibility: Visibility,
@@ -288,6 +290,8 @@ impl Default for ComputedStyle {
             left: None,
             z_index: 0,
             box_shadow: None,
+            translate_x: Fx::ZERO,
+            translate_y: Fx::ZERO,
             vars: BTreeMap::new(),
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
@@ -418,6 +422,7 @@ pub enum Decl {
     Left(Option<SizeValue>),
     ZIndex(i32),
     BoxShadow(Option<BoxShadow>),
+    Transform(Fx, Fx),
     CustomProp(String, String),
     PendingVar(String, String),
     Overflow(Overflow),
@@ -1059,6 +1064,7 @@ fn is_supported_css_prop(p: &str) -> bool {
             | "opacity"
             | "border-radius"
             | "box-shadow"
+            | "transform"
             | "cursor"
             | "font-family"
             | "font-size"
@@ -1122,6 +1128,38 @@ fn parse_box_shadow(val: &str) -> Option<BoxShadow> {
         spread,
         color,
     })
+}
+
+fn parse_transform(val: &str) -> Option<(Fx, Fx)> {
+    let v = val.trim();
+    if v == "none" {
+        return Some((Fx::ZERO, Fx::ZERO));
+    }
+    if let Some(inner) = v
+        .strip_prefix("translate(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let mut parts = inner.split(',').map(str::trim);
+        let x = Fx::parse_px(parts.next()?)?;
+        let y = match parts.next() {
+            Some(p) => Fx::parse_px(p)?,
+            None => Fx::ZERO,
+        };
+        return Some((x, y));
+    }
+    if let Some(inner) = v
+        .strip_prefix("translateX(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return Some((Fx::parse_px(inner)?, Fx::ZERO));
+    }
+    if let Some(inner) = v
+        .strip_prefix("translateY(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return Some((Fx::ZERO, Fx::parse_px(inner)?));
+    }
+    None
 }
 
 fn resolve_css_vars(raw: &str, vars: &BTreeMap<String, String>) -> Option<String> {
@@ -1490,6 +1528,10 @@ fn parse_declaration(
                 )));
             }
         }
+        "transform" => {
+            let (tx, ty) = parse_transform(val).ok_or_else(bad_val)?;
+            out.push(Decl::Transform(tx, ty));
+        }
         "justify-content" => {
             let j = match val {
                 "flex-start" => JustifyContent::FlexStart,
@@ -1833,6 +1875,10 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
         Decl::Left(v) => style.left = *v,
         Decl::ZIndex(v) => style.z_index = *v,
         Decl::BoxShadow(v) => style.box_shadow = *v,
+        Decl::Transform(tx, ty) => {
+            style.translate_x = *tx;
+            style.translate_y = *ty;
+        }
         Decl::CustomProp(k, v) => {
             style.vars.insert(k.clone(), v.clone());
         }

@@ -1134,6 +1134,134 @@ impl QuickJsEngine {
                     set_os_autostart(&clean, enabled)
                 })?,
             )?;
+            g.set(
+                "__bl_canvas_init",
+                Function::new(ctx.clone(), |id: i32, w: u32, h: u32| {
+                    if id < 0 {
+                        return;
+                    }
+                    let w = w.clamp(1, 2048);
+                    let h = h.clamp(1, 2048);
+                    with_state(|st| {
+                        let entry = st.doc.canvases.entry(id as usize).or_insert_with(|| {
+                            banelit_core::dom::CanvasBuffer {
+                                width: w,
+                                height: h,
+                                rgba: vec![0u8; (w * h * 4) as usize],
+                            }
+                        });
+                        if entry.width != w || entry.height != h {
+                            entry.width = w;
+                            entry.height = h;
+                            entry.rgba = vec![0u8; (w * h * 4) as usize];
+                        }
+                        st.doc
+                            .mark_dirty(NodeId(id as usize), banelit_core::dom::DirtyFlags::ALL);
+                    });
+                })?,
+            )?;
+            g.set(
+                "__bl_canvas_rect",
+                Function::new(
+                    ctx.clone(),
+                    |id: i32, x: i32, y: i32, w: i32, h: i32, rgba: u32| {
+                        if id < 0 {
+                            return;
+                        }
+                        let [r, g, b, a] = rgba.to_be_bytes();
+                        with_state(|st| {
+                            let Some(cb) = st.doc.canvases.get_mut(&(id as usize)) else {
+                                return;
+                            };
+                            let cw = cb.width as i32;
+                            let ch = cb.height as i32;
+                            let x0 = x.max(0);
+                            let y0 = y.max(0);
+                            let x1 = (x + w).min(cw);
+                            let y1 = (y + h).min(ch);
+                            for py in y0..y1 {
+                                for px in x0..x1 {
+                                    let idx = ((py * cw + px) * 4) as usize;
+                                    cb.rgba[idx] = r;
+                                    cb.rgba[idx + 1] = g;
+                                    cb.rgba[idx + 2] = b;
+                                    cb.rgba[idx + 3] = a;
+                                }
+                            }
+                            st.doc
+                                .mark_dirty(NodeId(id as usize), banelit_core::dom::DirtyFlags::ALL);
+                        });
+                    },
+                )?,
+            )?;
+            g.set(
+                "__bl_canvas_line",
+                Function::new(
+                    ctx.clone(),
+                    |id: i32, x0: i32, y0: i32, x1: i32, y1: i32, rgba: u32| {
+                        if id < 0 {
+                            return;
+                        }
+                        let [r, g, b, a] = rgba.to_be_bytes();
+                        with_state(|st| {
+                            let Some(cb) = st.doc.canvases.get_mut(&(id as usize)) else {
+                                return;
+                            };
+                            let cw = cb.width as i32;
+                            let ch = cb.height as i32;
+                            let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+                            for i in 0..=steps {
+                                let px = x0 + (x1 - x0) * i / steps;
+                                let py = y0 + (y1 - y0) * i / steps;
+                                if px >= 0 && py >= 0 && px < cw && py < ch {
+                                    let idx = ((py * cw + px) * 4) as usize;
+                                    cb.rgba[idx] = r;
+                                    cb.rgba[idx + 1] = g;
+                                    cb.rgba[idx + 2] = b;
+                                    cb.rgba[idx + 3] = a;
+                                }
+                            }
+                            st.doc
+                                .mark_dirty(NodeId(id as usize), banelit_core::dom::DirtyFlags::ALL);
+                        });
+                    },
+                )?,
+            )?;
+            g.set(
+                "__bl_canvas_arc",
+                Function::new(
+                    ctx.clone(),
+                    |id: i32, cx: i32, cy: i32, rad: i32, rgba: u32| {
+                        if id < 0 || rad <= 0 {
+                            return;
+                        }
+                        let [r, g, b, a] = rgba.to_be_bytes();
+                        with_state(|st| {
+                            let Some(cb) = st.doc.canvases.get_mut(&(id as usize)) else {
+                                return;
+                            };
+                            let cw = cb.width as i32;
+                            let ch = cb.height as i32;
+                            let r2 = rad * rad;
+                            for py in (cy - rad).max(0)..=(cy + rad).min(ch - 1) {
+                                for px in (cx - rad).max(0)..=(cx + rad).min(cw - 1) {
+                                    let dx = px - cx;
+                                    let dy = py - cy;
+                                    if dx * dx + dy * dy <= r2 {
+                                        let idx = ((py * cw + px) * 4) as usize;
+                                        cb.rgba[idx] = r;
+                                        cb.rgba[idx + 1] = g;
+                                        cb.rgba[idx + 2] = b;
+                                        cb.rgba[idx + 3] = a;
+                                    }
+                                }
+                            }
+                            st.doc
+                                .mark_dirty(NodeId(id as usize), banelit_core::dom::DirtyFlags::ALL);
+                        });
+                    },
+                )?,
+            )?;
 
             ctx.eval::<(), _>(DOM_SHIM)?;
             Ok(())
@@ -1658,6 +1786,61 @@ function __bl_wrap(id) {
     },
     removeEventListener(ev, fn) {
       if (fn && fn.__bl_id !== undefined) __bl_remove_listener(this._id, String(ev), fn.__bl_id);
+    },
+    getContext(kind) {
+      if (String(kind) !== "2d") return null;
+      const w = Number(__bl_get_attr(this._id, "width") || 300) | 0;
+      const h = Number(__bl_get_attr(this._id, "height") || 150) | 0;
+      __bl_canvas_init(this._id, w, h);
+      const packRgba = (s) => {
+        const c = String(s || "#000000").trim().toLowerCase();
+        let rgba = [0, 0, 0, 255];
+        if (c === "red") rgba = [255, 0, 0, 255];
+        else if (c === "green") rgba = [0, 128, 0, 255];
+        else if (c === "blue") rgba = [0, 0, 255, 255];
+        else if (c === "white") rgba = [255, 255, 255, 255];
+        else if (c === "transparent") rgba = [0, 0, 0, 0];
+        else if (c.startsWith("#") && c.length === 7) {
+          rgba = [parseInt(c.slice(1,3),16), parseInt(c.slice(3,5),16), parseInt(c.slice(5,7),16), 255];
+        }
+        return (((rgba[0] << 24) | (rgba[1] << 16) | (rgba[2] << 8) | rgba[3]) >>> 0);
+      };
+      let pts = [];
+      let arcs = [];
+      const ctx2d = {
+        fillStyle: "#000000",
+        strokeStyle: "#000000",
+        lineWidth: 1,
+        fillRect(x, y, rw, rh) {
+          __bl_canvas_rect(id, x | 0, y | 0, rw | 0, rh | 0, packRgba(this.fillStyle));
+        },
+        strokeRect(x, y, rw, rh) {
+          const rgba = packRgba(this.strokeStyle);
+          const lw = Math.max(1, this.lineWidth | 0);
+          __bl_canvas_rect(id, x | 0, y | 0, rw | 0, lw, rgba);
+          __bl_canvas_rect(id, x | 0, (y + rh - lw) | 0, rw | 0, lw, rgba);
+          __bl_canvas_rect(id, x | 0, y | 0, lw, rh | 0, rgba);
+          __bl_canvas_rect(id, (x + rw - lw) | 0, y | 0, lw, rh | 0, rgba);
+        },
+        clearRect(x, y, rw, rh) {
+          __bl_canvas_rect(id, x | 0, y | 0, rw | 0, rh | 0, 0);
+        },
+        beginPath() { pts = []; arcs = []; },
+        moveTo(x, y) { pts.push([x | 0, y | 0, false]); },
+        lineTo(x, y) { pts.push([x | 0, y | 0, true]); },
+        arc(cx, cy, rad) { arcs.push([cx | 0, cy | 0, rad | 0]); },
+        stroke() {
+          const rgba = packRgba(this.strokeStyle);
+          for (let i = 1; i < pts.length; i++) {
+            if (pts[i][2]) __bl_canvas_line(id, pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1], rgba);
+          }
+        },
+        fill() {
+          const rgba = packRgba(this.fillStyle);
+          for (const [cx, cy, rad] of arcs) __bl_canvas_arc(id, cx, cy, rad, rgba);
+        }
+      };
+      return ctx2d;
     },
     classList: {
       add(c) { __bl_class_op(id, "add", String(c)); },

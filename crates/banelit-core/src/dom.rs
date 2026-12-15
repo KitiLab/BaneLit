@@ -50,6 +50,13 @@ pub struct StyleBlock {
 }
 
 #[derive(Debug, Clone)]
+pub struct CanvasBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Document {
     pub nodes: Vec<Node>,
     pub root: NodeId,
@@ -57,6 +64,7 @@ pub struct Document {
     pub scripts: Vec<String>,
     pub module_scripts: Vec<String>,
     pub import_maps: Vec<String>,
+    pub canvases: BTreeMap<usize, CanvasBuffer>,
     free_list: Vec<usize>,
 }
 
@@ -84,6 +92,7 @@ impl Document {
             scripts: Vec::new(),
             module_scripts: Vec::new(),
             import_maps: Vec::new(),
+            canvases: BTreeMap::new(),
             free_list: Vec::new(),
         }
     }
@@ -364,6 +373,7 @@ impl Document {
         self.nodes[id.0].generation = self.nodes[id.0].generation.wrapping_add(1);
         self.nodes[id.0].kind = NodeKind::Text(String::new());
         self.nodes[id.0].dirty = DirtyFlags::default();
+        self.canvases.remove(&id.0);
         self.free_list.push(id.0);
         freed.push(id);
     }

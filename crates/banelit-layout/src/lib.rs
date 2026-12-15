@@ -218,7 +218,7 @@ fn layout_node(
         NodeKind::Text(_) => "#text".to_string(),
     };
 
-    let is_replaced = matches!(label.as_str(), "img" | "svg");
+    let is_replaced = matches!(label.as_str(), "img" | "svg" | "canvas");
     let is_check_or_radio = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && matches!(el.attrs.get("type").map(String::as_str), Some("checkbox" | "radio")));
     let is_select = label == "select";
 
