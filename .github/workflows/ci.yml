@@ -82,7 +82,7 @@ jobs:
             docker run --rm -v /tmp/musl-test/bin:/opt/banelit:ro -v "$PWD/tests/golden:/work:ro" "$img" sh -c '
               /opt/banelit/banelit --version
               /opt/banelit/banelit-runtime --version
-              /opt/banelit/banelit-runtime render /work/01_text_buttons.html -o /tmp/out.png
+              /opt/banelit/banelit-runtime render /work/01_card.html -o /tmp/out.png
               test -s /tmp/out.png
             '
           done
