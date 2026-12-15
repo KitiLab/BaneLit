@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const appFooterMagic = "BANELIT!"
@@ -159,13 +161,106 @@ func runCmd(name string, args ...string) error {
 	return cmd.Run()
 }
 
+func resolveFontsOption(appPath, cliFonts string) (string, error) {
+	fonts := cliFonts
+	if fonts == "" {
+		manifestPath := filepath.Join(filepath.Dir(appPath), "banelit.json")
+		if raw, err := os.ReadFile(manifestPath); err == nil {
+			var m struct {
+				Fonts string `json:"fonts"`
+			}
+			if jerr := json.Unmarshal(raw, &m); jerr != nil {
+				return "", fmt.Errorf("invalid %s: %w", manifestPath, jerr)
+			}
+			fonts = m.Fonts
+		}
+	}
+	fonts = strings.ToLower(strings.TrimSpace(fonts))
+	switch fonts {
+	case "", "default":
+		return "", nil
+	case "cjk":
+		return "cjk", nil
+	default:
+		return "", fmt.Errorf("unknown --fonts %q (supported: default, cjk)", fonts)
+	}
+}
+
+func collectMissingGlyphWarnings(appPath string, htmlBytes []byte, mods []moduleEntry, fonts string) []string {
+	if fonts == "cjk" {
+		return nil
+	}
+	var warnings []string
+	var firstMissing rune
+	checkText := func(s string) {
+		if firstMissing != 0 {
+			return
+		}
+		for _, r := range s {
+			if unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana) {
+				firstMissing = r
+				return
+			}
+		}
+	}
+	htmlStr := string(htmlBytes)
+	checkText(htmlStr)
+	for _, m := range mods {
+		checkText(string(m.code))
+	}
+	if firstMissing != 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"warning: %s contains CJK text (e.g. %q U+%04X) that needs --fonts cjk or {\"fonts\":\"cjk\"} in banelit.json",
+			appPath, firstMissing, firstMissing,
+		))
+	}
+	lowerHTML := strings.ToLower(htmlStr)
+	hasInput := strings.Contains(lowerHTML, "<input") || strings.Contains(lowerHTML, "<textarea")
+	if !hasInput {
+		for _, m := range mods {
+			lm := strings.ToLower(string(m.code))
+			if strings.Contains(lm, "<input") || strings.Contains(lm, "<textarea") ||
+				strings.Contains(lm, `"input"`) || strings.Contains(lm, `"textarea"`) {
+				hasInput = true
+				break
+			}
+		}
+	}
+	if hasInput {
+		warnings = append(warnings, fmt.Sprintf(
+			"warning: %s has text inputs (<input>/<textarea>) without --fonts cjk; user-typed CJK characters will lack glyphs (use --fonts cjk or banelit.json {\"fonts\":\"cjk\"})",
+			appPath,
+		))
+	}
+	return warnings
+}
+
 func cmdDev(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool dev <app.html>")
+		return fmt.Errorf("usage: banelit-tool dev <app.html> [--fonts cjk]")
 	}
 	appPath := args[0]
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
 		appPath = filepath.Join(repoRoot(), appPath)
+	}
+	cliFonts := ""
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--fonts" && i+1 < len(args) {
+			cliFonts = args[i+1]
+			i++
+		} else if strings.HasPrefix(args[i], "--fonts=") {
+			cliFonts = strings.TrimPrefix(args[i], "--fonts=")
+		}
+	}
+	fonts, err := resolveFontsOption(appPath, cliFonts)
+	if err != nil {
+		return err
+	}
+	if raw, rerr := os.ReadFile(appPath); rerr == nil {
+		mods, _ := collectModules(appPath)
+		for _, w := range collectMissingGlyphWarnings(appPath, raw, mods, fonts) {
+			fmt.Fprintln(os.Stderr, w)
+		}
 	}
 	appDir := filepath.Dir(appPath)
 	for {
@@ -173,8 +268,14 @@ func cmdDev(args []string) error {
 		if err != nil {
 			return err
 		}
-		cmd := exec.Command("cargo", "run", "-p", "banelit-cli", "--", "run", appPath)
+		cargoArgs := []string{"run", "-p", "banelit-cli"}
+		if fonts == "cjk" {
+			cargoArgs = append(cargoArgs, "--features", "cjk")
+		}
+		cargoArgs = append(cargoArgs, "--", "run", appPath)
+		cmd := exec.Command("cargo", cargoArgs...)
 		cmd.Dir = repoRoot()
+		cmd.Env = append(os.Environ(), "BANELIT_DEV=1")
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
@@ -199,8 +300,12 @@ func cmdDev(args []string) error {
 	}
 }
 
-func buildBundledBytes(appPath string) ([]byte, error) {
-	if err := runCmd("cargo", "build", "--release", "-p", "banelit-cli"); err != nil {
+func buildBundledBytes(appPath, fonts string) ([]byte, error) {
+	cargoArgs := []string{"build", "--release", "-p", "banelit-cli"}
+	if fonts == "cjk" {
+		cargoArgs = append(cargoArgs, "--features", "cjk")
+	}
+	if err := runCmd("cargo", cargoArgs...); err != nil {
 		return nil, err
 	}
 	baseBin := filepath.Join(repoRoot(), "target", "release", "banelit")
@@ -220,6 +325,9 @@ func buildBundledBytes(appPath string) ([]byte, error) {
 	mods, err := collectModules(appPath)
 	if err != nil {
 		return nil, err
+	}
+	for _, w := range collectMissingGlyphWarnings(appPath, appBytes, mods, fonts) {
+		fmt.Fprintln(os.Stderr, w)
 	}
 
 	if len(mods) == 0 {
@@ -279,20 +387,30 @@ func dirMaxModTime(dir string) (time.Time, error) {
 
 func cmdBuild(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool build <app.html> [-o <out>]")
+		return fmt.Errorf("usage: banelit-tool build <app.html> [--fonts cjk] [-o <out>]")
 	}
 	appPath := args[0]
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
 		appPath = filepath.Join(repoRoot(), appPath)
 	}
 	outPath := "app-bin"
+	cliFonts := ""
 	for i := 1; i < len(args); i++ {
 		if args[i] == "-o" && i+1 < len(args) {
 			outPath = args[i+1]
 			i++
+		} else if args[i] == "--fonts" && i+1 < len(args) {
+			cliFonts = args[i+1]
+			i++
+		} else if strings.HasPrefix(args[i], "--fonts=") {
+			cliFonts = strings.TrimPrefix(args[i], "--fonts=")
 		}
 	}
-	out, err := buildBundledBytes(appPath)
+	fonts, err := resolveFontsOption(appPath, cliFonts)
+	if err != nil {
+		return err
+	}
+	out, err := buildBundledBytes(appPath, fonts)
 	if err != nil {
 		return err
 	}
@@ -305,7 +423,7 @@ func cmdBuild(args []string) error {
 
 func cmdPackage(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: banelit-tool package <app.html> [--name Name] [--os darwin|linux|windows] [-o dist]")
+		return fmt.Errorf("usage: banelit-tool package <app.html> [--name Name] [--os darwin|linux|windows] [--fonts cjk] [-o dist]")
 	}
 	appPath := args[0]
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
@@ -315,6 +433,7 @@ func cmdPackage(args []string) error {
 	targetOS := runtime.GOOS
 	format := ""
 	outDir := "dist"
+	cliFonts := ""
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
 		case "--name":
@@ -332,14 +451,27 @@ func cmdPackage(args []string) error {
 				format = args[i+1]
 				i++
 			}
+		case "--fonts":
+			if i+1 < len(args) {
+				cliFonts = args[i+1]
+				i++
+			}
 		case "-o":
 			if i+1 < len(args) {
 				outDir = args[i+1]
 				i++
 			}
+		default:
+			if strings.HasPrefix(args[i], "--fonts=") {
+				cliFonts = strings.TrimPrefix(args[i], "--fonts=")
+			}
 		}
 	}
-	bundled, err := buildBundledBytes(appPath)
+	fonts, err := resolveFontsOption(appPath, cliFonts)
+	if err != nil {
+		return err
+	}
+	bundled, err := buildBundledBytes(appPath, fonts)
 	if err != nil {
 		return err
 	}

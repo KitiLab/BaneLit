@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, OnceLock};
 
 use banelit_core::css::FontWeight;
 use banelit_core::fx::Fx;
@@ -65,6 +65,8 @@ impl FontEntry {
 pub struct EmbeddedFont {
     faces: Vec<FontEntry>,
     cache: BTreeMap<(usize, u16, i32), RasterizedGlyph>,
+    warned_missing: Mutex<BTreeSet<u32>>,
+    dev_mode: bool,
 }
 
 impl Default for EmbeddedFont {
@@ -80,6 +82,18 @@ impl EmbeddedFont {
             FontEntry::from_bytes(PRIMARY_FONT_BYTES),
             FontEntry::from_bytes(MONO_FONT_BYTES),
         ];
+        #[cfg(not(feature = "cjk"))]
+        #[test]
+        fn missing_cjk_glyph_logs_and_falls_back_to_question_mark() {
+            let font = EmbeddedFont::new();
+            let sz = Fx::from_int(16);
+            let shaped = font.shape_text("한", sz);
+            let q_shaped = font.shape_text("?", sz);
+            assert_eq!(shaped[0].gid, q_shaped[0].gid);
+            assert_ne!(shaped[0].gid, GlyphId(0));
+            assert_eq!(font.missing_glyph_warnings(), vec!['한' as u32]);
+        }
+
         #[cfg(feature = "cjk")]
         {
             faces.push(FontEntry::from_bytes(CJK_FONT_BYTES));
@@ -89,6 +103,8 @@ impl EmbeddedFont {
         Self {
             faces,
             cache: BTreeMap::new(),
+            warned_missing: Mutex::new(BTreeSet::new()),
+            dev_mode: std::env::var_os("BANELIT_DEV").is_some(),
         }
     }
 
@@ -99,23 +115,69 @@ impl EmbeddedFont {
         Fx::from_raw(scaled as i32).to_int_round()
     }
 
+    pub fn is_cjk_char(ch: char) -> bool {
+        let cp = ch as u32;
+        matches!(
+            cp,
+            0x1100..=0x11FF
+                | 0x3000..=0x303F
+                | 0x3040..=0x309F
+                | 0x30A0..=0x30FF
+                | 0x3130..=0x318F
+                | 0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xAC00..=0xD7AF
+                | 0xF900..=0xFAFF
+                | 0xFF00..=0xFFEF
+        )
+    }
+
     pub fn has_glyph(&self, ch: char) -> bool {
         self.faces.iter().any(|e| e.face.glyph_index(ch).is_some())
     }
 
-    fn resolve_font_for_char(&self, ch: char) -> usize {
-        for (idx, entry) in self.faces.iter().enumerate() {
-            if entry.face.glyph_index(ch).is_some() {
-                return idx;
+    pub fn warn_missing_glyph(&self, ch: char) {
+        if ch.is_control() || (!Self::is_cjk_char(ch) && !self.dev_mode) {
+            return;
+        }
+        let cp = ch as u32;
+        if let Ok(mut set) = self.warned_missing.lock()
+            && set.insert(cp)
+        {
+            eprintln!("banelit: missing glyph for '{ch}' (U+{cp:04X}); rebuild with --fonts cjk");
+        }
+    }
+
+    pub fn missing_glyph_warnings(&self) -> Vec<u32> {
+        self.warned_missing
+            .lock()
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn resolve_font_for_char(&self, ch: char) -> Option<usize> {
+        self.faces
+            .iter()
+            .position(|entry| entry.face.glyph_index(ch).is_some())
+    }
+
+    fn resolve_char_or_fallback(&self, ch: char) -> (usize, char) {
+        if let Some(idx) = self.resolve_font_for_char(ch) {
+            return (idx, ch);
+        }
+        if !ch.is_control() {
+            self.warn_missing_glyph(ch);
+            if Self::is_cjk_char(ch) {
+                return (0, '?');
             }
         }
-        0
+        (0, ch)
     }
 
     pub fn glyph_advance(&self, ch: char, font_size: Fx) -> Fx {
-        let font_idx = self.resolve_font_for_char(ch);
+        let (font_idx, resolved) = self.resolve_char_or_fallback(ch);
         let entry = &self.faces[font_idx];
-        let gid = entry.face.glyph_index(ch).unwrap_or(GlyphId(0));
+        let gid = entry.face.glyph_index(resolved).unwrap_or(GlyphId(0));
         let adv = entry.face.glyph_hor_advance(gid).unwrap_or(0) as i64;
         let raw = (adv * font_size.raw() as i64) / entry.units_per_em;
         Fx::from_raw(raw as i32)
@@ -126,15 +188,42 @@ impl EmbeddedFont {
         self.shape_text_dir(text, font_size, false)
     }
 
+    fn sanitize_missing_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        let needs_fallback = text.chars().any(|ch| {
+            if !ch.is_control() && !self.has_glyph(ch) {
+                self.warn_missing_glyph(ch);
+                Self::is_cjk_char(ch)
+            } else {
+                false
+            }
+        });
+        if needs_fallback {
+            let mut s = String::with_capacity(text.len());
+            for ch in text.chars() {
+                if !ch.is_control() && !self.has_glyph(ch) && Self::is_cjk_char(ch) {
+                    s.push('?');
+                } else {
+                    s.push(ch);
+                }
+            }
+            std::borrow::Cow::Owned(s)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        }
+    }
+
     /// Shape text with bidi run splitting/reordering (`rtl_base = true` for RTL base direction).
     pub fn shape_text_dir(&self, text: &str, font_size: Fx, rtl_base: bool) -> Vec<ShapedGlyph> {
+        let sanitized = self.sanitize_missing_text(text);
+        let text = sanitized.as_ref();
+
         // Split into contiguous (font_idx, is_rtl) runs in logical order.
         let mut runs: Vec<(usize, bool, &str)> = Vec::new();
         let mut run_start = 0;
         let mut run_key: Option<(usize, bool)> = None;
 
         for (idx, ch) in text.char_indices() {
-            let key = (self.resolve_font_for_char(ch), is_rtl_char(ch));
+            let key = (self.resolve_font_for_char(ch).unwrap_or(0), is_rtl_char(ch));
             match run_key {
                 Some(cur) if cur != key => {
                     runs.push((cur.0, cur.1, &text[run_start..idx]));
@@ -202,10 +291,10 @@ impl EmbeddedFont {
     }
 
     pub fn rasterize_char(&mut self, ch: char, font_size: Fx) -> &RasterizedGlyph {
-        let font_idx = self.resolve_font_for_char(ch);
+        let (font_idx, resolved) = self.resolve_char_or_fallback(ch);
         let gid = self.faces[font_idx]
             .face
-            .glyph_index(ch)
+            .glyph_index(resolved)
             .unwrap_or(GlyphId(0));
         self.rasterize_glyph_id(font_idx, gid, font_size)
     }
@@ -384,8 +473,10 @@ impl TextMeasurer for EmbeddedFont {
             Fx::from_raw(acc)
         };
 
+        let sanitized = self.sanitize_missing_text(text);
+        let text = sanitized.as_ref();
         for (idx, ch) in text.char_indices() {
-            let f = self.resolve_font_for_char(ch);
+            let f = self.resolve_font_for_char(ch).unwrap_or(0);
             match run_font {
                 Some(cur) if cur != f => {
                     sum += measure_run(cur, &text[run_start..idx]);
@@ -554,6 +645,18 @@ mod tests {
         assert_eq!(rtl.len(), 4);
         // Under RTL base direction, visual order places the Arabic run before the Latin run.
         assert_ne!(ltr[0].gid, rtl[0].gid);
+    }
+
+    #[cfg(not(feature = "cjk"))]
+    #[test]
+    fn missing_cjk_glyph_logs_and_falls_back_to_question_mark() {
+        let font = EmbeddedFont::new();
+        let sz = Fx::from_int(16);
+        let shaped = font.shape_text("한", sz);
+        let q_shaped = font.shape_text("?", sz);
+        assert_eq!(shaped[0].gid, q_shaped[0].gid);
+        assert_ne!(shaped[0].gid, GlyphId(0));
+        assert_eq!(font.missing_glyph_warnings(), vec!['한' as u32]);
     }
 
     #[cfg(feature = "cjk")]

@@ -136,3 +136,31 @@ func TestDirMaxModTime(t *testing.T) {
 		t.Fatalf("expected non-zero modtime for App.jsx, got %v err=%v", mt, err)
 	}
 }
+
+func TestResolveFontsOptionAndWarnings(t *testing.T) {
+	dir := t.TempDir()
+	appPath := filepath.Join(dir, "index.html")
+	_ = os.WriteFile(appPath, []byte(`<html><body><input type="text"/><p>한글</p></body></html>`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "banelit.json"), []byte(`{"fonts":"cjk"}`), 0o644)
+
+	f, err := resolveFontsOption(appPath, "")
+	if err != nil || f != "cjk" {
+		t.Fatalf("expected manifest fonts=cjk, got %q err=%v", f, err)
+	}
+	f2, err := resolveFontsOption(appPath, "default")
+	if err != nil || f2 != "" {
+		t.Fatalf("expected CLI override default->\"\", got %q err=%v", f2, err)
+	}
+	if _, err := resolveFontsOption(appPath, "bogus"); err == nil {
+		t.Fatal("expected error for unknown --fonts")
+	}
+
+	raw, _ := os.ReadFile(appPath)
+	ws := collectMissingGlyphWarnings(appPath, raw, nil, "")
+	if len(ws) != 2 {
+		t.Fatalf("expected 2 warnings (CJK text + input), got %v", ws)
+	}
+	if wsCjk := collectMissingGlyphWarnings(appPath, raw, nil, "cjk"); len(wsCjk) != 0 {
+		t.Fatalf("expected 0 warnings with --fonts cjk, got %v", wsCjk)
+	}
+}
