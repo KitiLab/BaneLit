@@ -129,8 +129,10 @@ fn emit_box(
     let opacity = style.map(|s| s.opacity).unwrap_or(255);
 
     let scroll_fx = Fx::from_int(parent_scroll_y);
-    let x = scale_px(b.x, scale);
-    let y = scale_px(b.y - scroll_fx, scale);
+    let tx = style.map(|s| s.translate_x).unwrap_or(Fx::ZERO);
+    let ty = style.map(|s| s.translate_y).unwrap_or(Fx::ZERO);
+    let x = scale_px(b.x + tx, scale);
+    let y = scale_px(b.y + ty - scroll_fx, scale);
     let w = scale_px(b.width, scale);
     let h = scale_px(b.height, scale);
 
@@ -220,11 +222,25 @@ fn emit_box(
         && let Some(nid) = b.node
         && let NodeKind::Element(el) = &d.node(nid).kind
     {
-        let dx = scale_px(b.content_x(), scale);
-        let dy = scale_px(b.content_y() - scroll_fx, scale);
+        let dx = scale_px(b.content_x() + tx, scale);
+        let dy = scale_px(b.content_y() + ty - scroll_fx, scale);
         let dw = scale_px(b.content_width(), scale);
         let dh = scale_px(b.content_height(), scale);
-        if el.tag == "img"
+        if el.tag == "canvas"
+            && let Some(cb) = d.canvases.get(&nid.0)
+        {
+            dl.items.push(DisplayItem::DrawImage {
+                x: dx,
+                y: dy,
+                w: dw,
+                h: dh,
+                image: std::sync::Arc::new(crate::image::DecodedImage {
+                    width: cb.width,
+                    height: cb.height,
+                    rgba: cb.rgba.clone(),
+                }),
+            });
+        } else if el.tag == "img"
             && let Some(src) = el.attrs.get("src")
             && let Some(image) = decode_image_src(src)
         {

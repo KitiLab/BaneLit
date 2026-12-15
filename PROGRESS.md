@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 14 Complete (Desktop: Drag-and-drop filedrop, deep links, auto-start, .dmg & .deb installers)
+Batch 15 Complete (Step 7 Media: `<canvas>` 2D + CSS `transform: translate(...)`)
 
 ## Done
+- **Batch 15 (Media: `<canvas>` 2D + CSS `transform`)**:
+  - `<canvas>` 2D (`getContext("2d")`: `fillRect`, `strokeRect`, `clearRect`, `beginPath`, `moveTo`, `lineTo`, `arc`, `fill`, `stroke`) rendered to `Framebuffer`.
+  - CSS `transform` (`none`, `translate(x, y)`, `translateX(x)`, `translateY(y)`).
 - **Batch 14 (Desktop Installers, DnD, Deep Links, Auto-Start)**:
   - `WindowEvent::DroppedFile` -> permissioned `window` `"filedrop"` event.
   - `app.getLaunchUrl()`, permissioned `app.setAutoStart(name, enabled)` (macOS LaunchAgent / Linux `.desktop` / Windows HKCU Run).

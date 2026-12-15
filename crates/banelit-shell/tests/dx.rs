@@ -590,3 +590,41 @@ fn filedrop_and_autostart_respect_permissions() {
     assert_eq!(txt2, "/tmp/readme.md");
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn canvas_2d_and_css_transform_render_pixels() {
+    let html = r##"<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { margin: 0; background: #ffffff; }
+    #c { display: block; transform: translate(20px, 10px); }
+  </style>
+</head>
+<body>
+  <canvas id="c" width="40" height="40"></canvas>
+  <script>
+    const ctx = document.getElementById("c").getContext("2d");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 20, 20);
+  </script>
+</body>
+</html>"##;
+    let storage = std::env::temp_dir().join("banelit_canvas_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "canvas.html",
+        html,
+        storage.clone(),
+        100,
+        100,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    app.render_if_needed();
+    let i_in = (15 * 100 + 25) * 4;
+    let i_out = (5 * 100 + 5) * 4;
+    assert_eq!(&app.fb.pixels[i_in..i_in + 4], &[255, 0, 0, 255]);
+    assert_eq!(&app.fb.pixels[i_out..i_out + 4], &[255, 255, 255, 255]);
+    let _ = std::fs::remove_file(&storage);
+}
