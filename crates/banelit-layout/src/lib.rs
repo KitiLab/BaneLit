@@ -223,6 +223,8 @@ fn layout_node(
     let is_range = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("range"));
     let is_select = label == "select"
         || matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("file"));
+    let is_text_input = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && !matches!(el.attrs.get("type").map(String::as_str), Some("checkbox" | "radio" | "range" | "file")));
+    let is_textarea = label == "textarea";
 
     let padding = style.padding;
     let border = style.border_width;
@@ -249,6 +251,10 @@ fn layout_node(
                 Some(Fx::from_int(120) + style.h_pad_border())
             } else if is_select {
                 Some(Fx::from_int(140) + style.h_pad_border())
+            } else if is_text_input {
+                Some(Fx::from_int(180) + style.h_pad_border())
+            } else if is_textarea {
+                Some(Fx::from_int(240) + style.h_pad_border())
             } else if style.display == Display::InlineBlock {
                 let iw = intrinsic_width(doc, styles, node_id, measurer) + style.h_pad_border();
                 Some(iw.min(avail_w))
@@ -310,8 +316,10 @@ fn layout_node(
                 Some(Fx::from_int(16) + style.v_pad_border())
             } else if is_range {
                 Some(Fx::from_int(20) + style.v_pad_border())
-            } else if is_select {
+            } else if is_select || is_text_input {
                 Some(Fx::from_int(28) + style.v_pad_border())
+            } else if is_textarea {
+                Some(Fx::from_int(80) + style.v_pad_border())
             } else {
                 None
             }
@@ -1184,6 +1192,16 @@ fn intrinsic_width(
             }
             if el.tag == "select" {
                 return Fx::from_int(140);
+            }
+            if el.tag == "textarea" {
+                return Fx::from_int(240);
+            }
+            if el.tag == "input" {
+                return match el.attrs.get("type").map(String::as_str) {
+                    Some("range") => Fx::from_int(120),
+                    Some("file") => Fx::from_int(140),
+                    _ => Fx::from_int(180),
+                };
             }
             let children = &doc.node(id).children;
             let mut sum = Fx::ZERO;

@@ -1840,7 +1840,8 @@ fn default_ua_style(tag: &str, parent_style: &ComputedStyle) -> ComputedStyle {
             s.display = Display::Inline;
             s.font_weight = FontWeight::Bold;
         }
-        "button" | "input" | "textarea" | "label" | "select" => s.display = Display::Inline,
+        "button" | "label" => s.display = Display::Inline,
+        "input" | "textarea" | "select" => s.display = Display::InlineBlock,
         "table" => s.display = Display::Table,
         "tr" => s.display = Display::TableRow,
         "th" | "td" => s.display = Display::TableCell,
