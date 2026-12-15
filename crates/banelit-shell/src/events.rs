@@ -36,6 +36,7 @@ pub enum UiEvent {
     ImeCommit { text: String },
     Resize { w: u32, h: u32 },
     SetScaleFactor { raw_fx: i32 },
+    DropFile { path: String },
 }
 
 pub fn save_events(path: &Path, events: &[UiEvent]) -> io::Result<()> {
@@ -52,6 +53,7 @@ pub fn save_events(path: &Path, events: &[UiEvent]) -> io::Result<()> {
             UiEvent::ImeCommit { text } => out.push_str(&format!("ime_commit {text}\n")),
             UiEvent::Resize { w, h } => out.push_str(&format!("resize {w} {h}\n")),
             UiEvent::SetScaleFactor { raw_fx } => out.push_str(&format!("scale {raw_fx}\n")),
+            UiEvent::DropFile { path } => out.push_str(&format!("drop {path}\n")),
         }
     }
     fs::write(path, out)
@@ -117,6 +119,11 @@ pub fn load_events(path: &Path) -> io::Result<Vec<UiEvent>> {
                 if let (Ok(w), Ok(h)) = (w.parse(), h.parse()) {
                     out.push(UiEvent::Resize { w, h });
                 }
+            }
+            ["drop", path] => {
+                out.push(UiEvent::DropFile {
+                    path: (*path).to_string(),
+                });
             }
             ["scale", raw_fx] => {
                 if let Ok(raw_fx) = raw_fx.parse() {
