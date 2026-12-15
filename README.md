@@ -30,12 +30,12 @@
 
 Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that vary across platforms. BaneLit takes a different path:
 
-- **One small executable (~3.22 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
+- **One small executable (~3.6 MB)**: Embeds your HTML/CSS/JS app into a single native binary—no runtime installer, no `node_modules`, no WebView version drift.
 - **Deterministic by design**: 26.6 fixed-point layout (`Fx`), integer-only Rust sRGB rasterizer, and an embedded open-source font (`JetBrainsMono-Regular.ttf`). No floats affect pixel output.
 - **Record & replay**: Every external input (time, randomness, files, UI events) passes through one `Host` trait for deterministic session replay.
 - **Strict subset, zero silent slop**: Unsupported HTML/CSS is rejected at parse time with a diagnostic (`file:line:col`, reason, suggested fix).
 
-> **Honest status**: BaneLit is **early stage**. Benchmarks were measured on **one Intel Mac** (`Core i5-10210U`, macOS 26.7.3). Cross-OS **headless 1x/2x golden PNG identity** (12 PNGs across all supported HTML/CSS elements/properties) is **verified by CI** on `macos-latest`, `ubuntu-latest`, and `windows-latest`. IME preedit/commit + cursor area has automated pixel tests, while live OS input-method and VoiceOver (AccessKit) interactive testing are **unverified**. RTL/bidi text shaping is **missing** (interface reserved). See [docs/audit.md](docs/audit.md).
+> **Honest status**: BaneLit is **early stage**. Benchmarks were measured on **one Intel Mac** (`Core i5-10210U`, macOS 26.7.3) at `v1.0.0-rc.1`. Cross-OS **headless 1x/2x golden PNG identity** (12 PNGs across supported elements/properties) is **verified by CI** on `macos-latest`, `ubuntu-latest`, and `windows-latest`. See [docs/status.md](docs/status.md) for the exact `real` / `partial` / `shim` / `optional-feature` status of every feature (including Preact, `preact/compat` React shim, Vue 3, pre-compiled Svelte 4, and `--features cjk`), [docs/human-checks.md](docs/human-checks.md) for unverified manual desktop checks (VoiceOver, Narrator/Orca, live OS IME, Windows/Linux live windows), and [docs/audit.md](docs/audit.md).
 
 ---
 
@@ -169,10 +169,11 @@ flowchart LR
 
 ---
 
-## Status & Roadmap (`1.0.0-rc.1`)
+## Status & Roadmap
 
-- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (`--features cjk` covers subsetted Japanese `MPLUS1p`, Simplified Chinese `NotoSansSC` GB2312, and Korean `NotoSansKR` KS X 1001; rare/Traditional characters and live OS IME composition are not fully supported/verified), `go test`, and `cargo-fuzz`.
-- Pending human verification ([docs/human-checks.md](docs/human-checks.md)): VoiceOver / Narrator / Orca screen-reader walk-throughs, real OS IME composition, live Windows/Linux windows, code-signing certs, and outside developer feedback.
+- Feature-by-feature truth table (`real`, `partial`, `shim`, `optional-feature` + proving tests/demos): [docs/status.md](docs/status.md).
+- Verified in CI (`ubuntu-latest`, `windows-latest`, `macos-latest`): `cargo fmt`, `clippy`, unit/integration/compat tests, 1x/2x golden PNGs (`--features cjk` is an optional feature covering subsetted Japanese `MPLUS1p`, Simplified Chinese `NotoSansSC` GB2312, and Korean `NotoSansKR` KS X 1001), `go test`, and `cargo-fuzz`.
+- Pending human verification ([docs/human-checks.md](docs/human-checks.md)): VoiceOver / Narrator / Orca screen-reader walk-throughs, real OS IME composition, live Windows/Linux windows and native dialogs/notifications, `.dmg`/`.deb` install checks, code-signing certs, and outside developer feedback.
 - Post-1.0 goals: reduce macOS GUI cold start from `~301 ms` toward `< 100 ms`.
 
 ## Contributing & License
