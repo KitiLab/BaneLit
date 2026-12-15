@@ -988,10 +988,15 @@ func cmdPackage(args []string) error {
 			}
 		}
 	}
-	if target != "" {
-		if osPart, _, ok := strings.Cut(target, "-"); ok {
-			targetOS = osPart
+	if target == "" {
+		arch := runtime.GOARCH
+		if targetOS == "windows" {
+			arch = "amd64"
 		}
+		target = targetOS + "-" + arch
+	}
+	if osPart, _, ok := strings.Cut(target, "-"); ok {
+		targetOS = osPart
 	}
 	fonts, err := resolveFontsOption(appPath, cliFonts)
 	if err != nil {
@@ -1003,15 +1008,15 @@ func cmdPackage(args []string) error {
 	}
 	var outPath string
 	if format == "deb" {
-		outPath, err = buildDEB(name, bundled, outDir)
+		outPath, err = buildDEB(target, name, bundled, outDir)
 	} else if format == "dmg" {
-		appDir, berr := packageBundle("darwin", name, bundled, outDir)
+		appDir, berr := packageBundle("darwin", target, name, bundled, outDir)
 		if berr != nil {
 			return berr
 		}
-		outPath, err = buildDMG(appDir, name, outDir)
+		outPath, err = buildDMG(appDir, target, name, outDir)
 	} else {
-		outPath, err = packageBundle(targetOS, name, bundled, outDir)
+		outPath, err = packageBundle(targetOS, target, name, bundled, outDir)
 	}
 	if err != nil {
 		return err
@@ -1020,20 +1025,37 @@ func cmdPackage(args []string) error {
 	return nil
 }
 
-func buildDMG(appDir, name, outDir string) (string, error) {
-	dmgPath := filepath.Join(outDir, name+".dmg")
-	if err := runCmd("hdiutil", "create", "-volname", name, "-srcfolder", appDir, "-ov", "-format", "UDZO", dmgPath); err != nil {
+func ensureNoOverwrite(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("output already exists: %s (refusing to overwrite)", path)
+	}
+	return nil
+}
+
+func buildDMG(appDir, target, name, outDir string) (string, error) {
+	dmgPath := filepath.Join(outDir, name+"-"+target+".dmg")
+	if err := ensureNoOverwrite(dmgPath); err != nil {
+		return "", err
+	}
+	if err := runCmd("hdiutil", "create", "-volname", name, "-srcfolder", appDir, "-format", "UDZO", dmgPath); err != nil {
 		return "", err
 	}
 	return dmgPath, nil
 }
 
-func buildDEB(name string, binBytes []byte, outDir string) (string, error) {
+func buildDEB(target, name string, binBytes []byte, outDir string) (string, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", err
 	}
+	debArch := "amd64"
+	if _, a, ok := strings.Cut(target, "-"); ok && a != "" {
+		debArch = a
+	}
 	pkg := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
-	debPath := filepath.Join(outDir, pkg+"_1.0.0_amd64.deb")
+	debPath := filepath.Join(outDir, fmt.Sprintf("%s_1.0.0_%s.deb", pkg, debArch))
+	if err := ensureNoOverwrite(debPath); err != nil {
+		return "", err
+	}
 
 	var ctrlBuf bytes.Buffer
 	cgw := gzip.NewWriter(&ctrlBuf)
@@ -1079,13 +1101,16 @@ func writeArMember(buf *bytes.Buffer, name string, data []byte) {
 	}
 }
 
-func packageBundle(targetOS, name string, binBytes []byte, outDir string) (string, error) {
+func packageBundle(targetOS, target, name string, binBytes []byte, outDir string) (string, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", err
 	}
 	switch targetOS {
 	case "darwin":
-		appDir := filepath.Join(outDir, name+".app")
+		appDir := filepath.Join(outDir, name+"-"+target+".app")
+		if err := ensureNoOverwrite(appDir); err != nil {
+			return "", err
+		}
 		macosDir := filepath.Join(appDir, "Contents", "MacOS")
 		resDir := filepath.Join(appDir, "Contents", "Resources")
 		if err := os.MkdirAll(macosDir, 0o755); err != nil {
@@ -1116,7 +1141,10 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
 		}
 		return appDir, nil
 	case "linux":
-		tarPath := filepath.Join(outDir, name+"-linux.tar.gz")
+		tarPath := filepath.Join(outDir, name+"-"+target+".tar.gz")
+		if err := ensureNoOverwrite(tarPath); err != nil {
+			return "", err
+		}
 		f, err := os.Create(tarPath)
 		if err != nil {
 			return "", err
@@ -1145,7 +1173,10 @@ func packageBundle(targetOS, name string, binBytes []byte, outDir string) (strin
 		_, err = tw.Write([]byte(desktop))
 		return tarPath, err
 	case "windows":
-		zipPath := filepath.Join(outDir, name+"-windows.zip")
+		zipPath := filepath.Join(outDir, name+"-"+target+".zip")
+		if err := ensureNoOverwrite(zipPath); err != nil {
+			return "", err
+		}
 		f, err := os.Create(zipPath)
 		if err != nil {
 			return "", err
