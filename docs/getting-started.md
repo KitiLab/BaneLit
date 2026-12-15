@@ -51,3 +51,22 @@ cargo run -p banelit-cli -- replay apps/todo/index.html /tmp/crash.trace
 ```bash
 cargo run -p banelit-cli -- run apps/todo/index.html
 ```
+
+
+## Automated Screenshots (`banelit shoot`)
+
+Run an app headlessly with packaged permissions, execute UI steps (`click`, `type`, `key`, `wait`), and save PNGs per step:
+
+```sh
+banelit shoot app.html --steps steps.json -o shots
+```
+
+Example `steps.json`:
+```json
+[
+  {"action": "type", "id": "note-title", "text": "Hello"},
+  {"action": "click", "id": "save-btn"},
+  {"action": "key", "key": "Tab"},
+  {"action": "wait", "ms": 50}
+]
+```

@@ -57,6 +57,8 @@ func main() {
 		err = cmdCheck()
 	case "test":
 		err = cmdTest()
+	case "shoot":
+		err = cmdForwardRuntime("shoot", os.Args[2:])
 	case "uninstall":
 		err = cmdUninstall()
 	case "--version", "version":
@@ -595,6 +597,19 @@ func downloadVerifiedRuntime(target, ext string) (string, error) {
 		return "", err
 	}
 	return cached, nil
+}
+
+func cmdForwardRuntime(subcmd string, args []string) error {
+	rtBin, err := resolveRuntimeBinary("")
+	if err != nil {
+		return err
+	}
+	cmdArgs := append([]string{subcmd}, args...)
+	cmd := exec.Command(rtBin, cmdArgs...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	return cmd.Run()
 }
 
 func cmdUninstall() error {

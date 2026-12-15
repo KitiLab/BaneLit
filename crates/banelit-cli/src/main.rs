@@ -55,6 +55,7 @@ fn main() {
         "check" => cmd_check(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
         "test" => cmd_test(&args[2..]),
+        "shoot" => cmd_shoot(&args[2..]),
         "replay" => cmd_replay(&args[2..]),
         "update" => cmd_update(&args[2..]),
         "bench-rows" => cmd_bench_rows(&args[2..]),
@@ -74,6 +75,9 @@ fn usage() -> ! {
     eprintln!("  banelit inspect <file.html>");
     eprintln!(
         "  banelit test <file.html> [--click-role R --click-label L] [--type-role R --type-label L --text T] [--expect-role R --expect-label L]"
+    );
+    eprintln!(
+        "  banelit shoot <app.html> [--steps <steps.json>] [-o <dir>] [--width W] [--height H]"
     );
     eprintln!("  banelit replay <file.html> <trace.log>");
     eprintln!("  banelit update --version <v> --payload <bin> --sig <hex64> --target <bin>");
@@ -918,4 +922,289 @@ fn cmd_bench_rows(args: &[String]) {
         p99.dl_us as f64 / 1000.0,
         p99.raster_us as f64 / 1000.0,
     );
+}
+
+fn cmd_shoot(args: &[String]) {
+    use banelit_shell::{SpecialKey, UiEvent};
+    let mut input: Option<&str> = None;
+    let mut steps_path: Option<&str> = None;
+    let mut out_dir = PathBuf::from("shots");
+    let mut width: u32 = 1280;
+    let mut height: u32 = 720;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--steps" => {
+                i += 1;
+                steps_path = args.get(i).map(String::as_str);
+            }
+            "-o" => {
+                i += 1;
+                if let Some(d) = args.get(i) {
+                    out_dir = PathBuf::from(d);
+                }
+            }
+            "--width" => {
+                i += 1;
+                width = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(1280);
+            }
+            "--height" => {
+                i += 1;
+                height = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(720);
+            }
+            s if !s.starts_with('-') && input.is_none() => input = Some(s),
+            _ => usage(),
+        }
+        i += 1;
+    }
+
+    let Some(in_path) = input else {
+        usage();
+    };
+    let src = fs::read_to_string(in_path).unwrap_or_else(|e| {
+        eprintln!("error reading {in_path}: {e}");
+        process::exit(1);
+    });
+    fs::create_dir_all(&out_dir).unwrap_or_else(|e| {
+        eprintln!("error creating {}: {e}", out_dir.display());
+        process::exit(1);
+    });
+
+    let storage_path = Path::new(in_path).with_extension("shoot.storage.tsv");
+    let mut app = BaneLitApp::from_html(
+        in_path,
+        &src,
+        storage_path,
+        width,
+        height,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap_or_else(|d| {
+        eprintln!("{d}");
+        process::exit(1);
+    });
+    let (env_fonts, env_sys_fb) = load_env_fonts();
+    if let Err(e) = app.add_fonts(env_fonts, env_sys_fb) {
+        eprintln!("{e}");
+        process::exit(1);
+    }
+
+    let save_shot = |app: &mut BaneLitApp, idx: usize, label: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        app.pump_async();
+        app.render_if_needed();
+        let clean: String = label
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let path = out_dir.join(format!("{idx:02}_{clean}.png"));
+        let png = app.fb.encode_png().unwrap_or_else(|e| {
+            eprintln!("error encoding png: {e}");
+            process::exit(1);
+        });
+        fs::write(&path, png).unwrap_or_else(|e| {
+            eprintln!("error writing {}: {e}", path.display());
+            process::exit(1);
+        });
+        println!("{}", path.display());
+    };
+
+    save_shot(&mut app, 0, "initial");
+
+    if let Some(sp) = steps_path {
+        let raw = fs::read_to_string(sp).unwrap_or_else(|e| {
+            eprintln!("error reading {sp}: {e}");
+            process::exit(1);
+        });
+        let steps = parse_shoot_steps(&raw).unwrap_or_else(|e| {
+            eprintln!("invalid steps JSON {sp}: {e}");
+            process::exit(1);
+        });
+        for (idx, step) in steps.iter().enumerate() {
+            let action = step.get("action").map(String::as_str).unwrap_or("");
+            match action {
+                "click" => {
+                    if let Some(id) = step.get("id") {
+                        let nid = app.state.doc.get_element_by_id(id).unwrap_or_else(|| {
+                            eprintln!("step {}: element #{id} not found", idx + 1);
+                            process::exit(1);
+                        });
+                        if !app.click_node(nid)
+                            && app.js.dispatch_event(nid, "click", &mut app.state).is_err()
+                        {
+                            eprintln!("step {}: failed to click #{id}", idx + 1);
+                            process::exit(1);
+                        }
+                    } else if let (Some(role), Some(label)) = (step.get("role"), step.get("label"))
+                    {
+                        if !app.click_by_role_and_label(role, label) {
+                            eprintln!("step {}: failed to click {role}:{label}", idx + 1);
+                            process::exit(1);
+                        }
+                    } else if let (Some(x), Some(y)) = (
+                        step.get("x").and_then(|v| v.parse::<i32>().ok()),
+                        step.get("y").and_then(|v| v.parse::<i32>().ok()),
+                    ) {
+                        app.handle_event(UiEvent::Click { x, y });
+                        app.handle_event(UiEvent::MouseUp { x, y });
+                    } else {
+                        eprintln!("step {}: click requires id, role+label, or x+y", idx + 1);
+                        process::exit(1);
+                    }
+                }
+                "type" => {
+                    if let Some(id) = step.get("id") {
+                        let nid = app.state.doc.get_element_by_id(id).unwrap_or_else(|| {
+                            eprintln!("step {}: element #{id} not found", idx + 1);
+                            process::exit(1);
+                        });
+                        app.click_node(nid);
+                    }
+                    let text = step.get("text").cloned().unwrap_or_default();
+                    app.handle_event(UiEvent::ImeCommit { text });
+                }
+                "key" => {
+                    if let Some(combo) = step.get("combo") {
+                        app.handle_event(UiEvent::Shortcut {
+                            combo: combo.clone(),
+                        });
+                    } else if let Some(k) = step.get("key") {
+                        let sp_key = match k.to_ascii_lowercase().as_str() {
+                            "enter" => SpecialKey::Enter,
+                            "tab" => SpecialKey::Tab,
+                            "escape" | "esc" => SpecialKey::Escape,
+                            "backspace" => SpecialKey::Backspace,
+                            "delete" => SpecialKey::Delete,
+                            "up" | "arrowup" => SpecialKey::Up,
+                            "down" | "arrowdown" => SpecialKey::Down,
+                            "left" | "arrowleft" => SpecialKey::Left,
+                            "right" | "arrowright" => SpecialKey::Right,
+                            "home" => SpecialKey::Home,
+                            "end" => SpecialKey::End,
+                            other => {
+                                eprintln!("step {}: unknown key `{other}`", idx + 1);
+                                process::exit(1);
+                            }
+                        };
+                        app.handle_event(UiEvent::KeySpecial {
+                            key: sp_key,
+                            shift: step.get("shift").is_some_and(|v| v == "true"),
+                        });
+                    } else {
+                        eprintln!("step {}: key requires `key` or `combo`", idx + 1);
+                        process::exit(1);
+                    }
+                }
+                "wait" => {
+                    let ms = step
+                        .get("ms")
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(50)
+                        .min(5000);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
+                other => {
+                    eprintln!("step {}: unknown action `{other}`", idx + 1);
+                    process::exit(1);
+                }
+            }
+            save_shot(&mut app, idx + 1, action);
+        }
+    }
+}
+
+fn parse_shoot_steps(raw: &str) -> Result<Vec<std::collections::BTreeMap<String, String>>, String> {
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    let skip_ws = |pos: &mut usize| {
+        while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+            *pos += 1;
+        }
+    };
+    let parse_str = |pos: &mut usize| -> Result<String, String> {
+        if bytes.get(*pos) != Some(&b'"') {
+            return Err("expected string".into());
+        }
+        *pos += 1;
+        let mut out = String::new();
+        while *pos < bytes.len() {
+            let b = bytes[*pos];
+            if b == b'"' {
+                *pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                *pos += 1;
+                let esc = *bytes.get(*pos).ok_or("unterminated escape")?;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    _ => out.push(esc as char),
+                }
+                *pos += 1;
+            } else {
+                let ch = raw[*pos..].chars().next().ok_or("invalid utf8")?;
+                out.push(ch);
+                *pos += ch.len_utf8();
+            }
+        }
+        Err("unterminated string".into())
+    };
+
+    skip_ws(&mut i);
+    if bytes.get(i) != Some(&b'[') {
+        return Err("expected JSON array".into());
+    }
+    i += 1;
+    let mut steps = Vec::new();
+    loop {
+        skip_ws(&mut i);
+        if bytes.get(i) == Some(&b']') {
+            return Ok(steps);
+        }
+        if bytes.get(i) != Some(&b'{') {
+            return Err("expected step object".into());
+        }
+        i += 1;
+        let mut obj = std::collections::BTreeMap::new();
+        loop {
+            skip_ws(&mut i);
+            if bytes.get(i) == Some(&b'}') {
+                i += 1;
+                break;
+            }
+            let key = parse_str(&mut i)?;
+            skip_ws(&mut i);
+            if bytes.get(i) != Some(&b':') {
+                return Err("expected ':'".into());
+            }
+            i += 1;
+            skip_ws(&mut i);
+            let val = if bytes.get(i) == Some(&b'"') {
+                parse_str(&mut i)?
+            } else {
+                let start = i;
+                while i < bytes.len()
+                    && !matches!(bytes[i], b',' | b'}' | b' ' | b'\n' | b'\r' | b'\t')
+                {
+                    i += 1;
+                }
+                raw[start..i].to_string()
+            };
+            obj.insert(key, val);
+            skip_ws(&mut i);
+            if bytes.get(i) == Some(&b',') {
+                i += 1;
+            }
+        }
+        steps.push(obj);
+        skip_ws(&mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
 }
