@@ -29,3 +29,9 @@
 - Rejects downgrades/same-version updates (`SemVer`) and path traversal (`..`, symlinks, targets outside the executable directory).
 - Stages payload to a sibling temp file, preserves `+x` executable permissions on Unix, backs up existing binary to `.bak`, atomically renames, runs `--version` health check, and automatically rolls back to `.bak` on failure.
 - No production signing keys are committed; tests use ephemeral in-memory keys (`#[cfg(test)]`).
+
+## 5. Batches 5–16 Host & Runtime Surface
+- `Worker(url)`: resolves scripts strictly within `base_dir` (`canonicalize` + `starts_with`) or registered in-memory modules; blocks `../` traversal.
+- `WebSocket(url)`: rejects non-`ws://` schemes and userinfo (`user:pass@`), enforces `Permission::Network` + `allowed_hosts`.
+- `app.notify` (`Permission::Notifications`), `app.openExternal` (`PermissionPolicy::is_host_allowed`), `app.setAutoStart` (`Permission::Filesystem`), `window` `"filedrop"` (`Permission::Filesystem`), and `BaneLitPlugin` (`PluginRegistry` enforces `required_permissions()` before `invoke`) all deny by default.
+- `<link rel="stylesheet">` (shell & Go bundler) and ES module bundling confine paths to `appDir` and reject symlinks escaping the app directory.

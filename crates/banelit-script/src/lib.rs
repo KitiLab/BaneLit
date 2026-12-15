@@ -3045,4 +3045,41 @@ mod tests {
         let _ = std::fs::remove_file(&lock_path);
         let _ = std::fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn hardening_all_new_host_apis_enforce_permissions_and_bounds() {
+        let doc = parse_html(
+            "sec.html",
+            "<html><body><div id=\"out\"></div></body></html>",
+        )
+        .unwrap();
+        let tmp = std::env::temp_dir().join("banelit_hardening_test.tsv");
+        let _ = std::fs::remove_file(&tmp);
+        let mut state = ScriptState::new(doc, Box::new(NativeHost::new(1)), tmp.clone());
+        let mut js = QuickJsEngine::new().unwrap();
+        js.eval(
+            r#"
+            const res = [];
+            try { new Worker("../secret.js"); res.push("wk_ok"); } catch (e) { res.push("wk_blocked"); }
+            try { new WebSocket("ws://evil.example.com"); res.push("ws1_ok"); } catch (e) { res.push("ws1_blocked"); }
+            try { new WebSocket("ws://user:pass@127.0.0.1:8080"); res.push("ws2_ok"); } catch (e) { res.push("ws2_blocked"); }
+            res.push(app.notify("t", "b"));
+            res.push(app.openExternal("file:///etc/passwd"));
+            res.push(app.setAutoStart("Demo", true));
+            const p = app.callPlugin("unknown", "op", "arg");
+            res.push(p.ok ? "pl_ok" : "pl_blocked");
+            document.getElementById("out").setAttribute("data-sec", res.join("|"));
+            "#,
+            &mut state,
+        )
+        .unwrap();
+        let out = state.doc.get_element_by_id("out").unwrap();
+        assert_eq!(
+            state.doc.get_attribute(out, "data-sec"),
+            Some(
+                "wk_blocked|ws1_blocked|ws2_blocked|permission denied|permission denied|permission denied|pl_blocked"
+            )
+        );
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
