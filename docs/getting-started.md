@@ -70,3 +70,12 @@ Example `steps.json`:
   {"action": "wait", "ms": 50}
 ]
 ```
+
+## Gotchas
+
+1. **Inline `style="..."` is rejected**: BaneLit enforces a strict HTML/CSS subset; move styles into `<style>` or `<link rel="stylesheet" href="...">`.
+2. **Permissions are strict by default**: `localStorage` (`storage`) is enabled in dev (`run`, `test`, `dev`, `shoot`) and packaged apps; `clipboard`, `filesystem`, `network`, `notifications`, `menu`, `tray`, and `windows` are denied by default and throw a JS `Error` + log a warning when called without permission.
+3. **Form controls & unfocused values**: `<input>`, `<textarea>`, and `<select>` default to `display: inline-block` with built-in intrinsic sizes (`180x28`, `240x80`, `140x28`) and paint values/placeholders when unfocused.
+4. **Font packs & non-Latin input**: Default builds include `latin` only (`3.6 MB`). Use `--fonts <pack,...>`, `--fonts auto`, `--fonts all`, or `--fonts system-fallback` (note: `system-fallback` breaks cross-OS pixel identity).
+5. **Cross-packaging & no-overwrite**: `banelit package` includes `<target>` in output names and refuses to overwrite existing bundles/archives.
+6. **Installers without `minisign`**: `install.sh` and `install.ps1` fall back to HTTPS `SHA256SUMS` verification with a warning when `minisign` is absent; set `BANELIT_VERIFY=strict` to require `minisign`.

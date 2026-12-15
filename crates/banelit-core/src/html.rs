@@ -5,9 +5,10 @@ use crate::dom::{Document, NodeId, StyleBlock};
 const ALLOWED_TAGS: &[&str] = &[
     "html", "head", "title", "meta", "link", "noscript", "style", "script", "body", "div",
     "section", "header", "footer", "main", "nav", "form", "p", "h1", "h2", "h3", "h4", "h5", "h6",
-    "ul", "ol", "li", "span", "a", "strong", "em", "i", "small", "code", "br", "hr", "label",
-    "button", "input", "textarea", "select", "option", "dialog", "table", "thead", "tbody", "tr",
-    "th", "td", "menu", "menuitem", "img", "canvas", "svg", "rect", "circle", "line", "path",
+    "ul", "ol", "li", "span", "a", "strong", "em", "i", "small", "code", "pre", "br", "hr",
+    "label", "button", "input", "textarea", "select", "option", "dialog", "table", "thead",
+    "tbody", "tr", "th", "td", "menu", "menuitem", "img", "canvas", "svg", "rect", "circle",
+    "line", "path",
 ];
 
 const VOID_TAGS: &[&str] = &["br", "hr", "input", "img", "meta", "link"];

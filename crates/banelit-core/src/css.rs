@@ -179,6 +179,8 @@ pub enum SizeValue {
     Auto,
     Px(Fx),
     Pct(Fx),
+    Vw(Fx),
+    Vh(Fx),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -998,6 +1000,12 @@ fn parse_size(v: &str) -> Option<SizeValue> {
     }
     if let Some(p) = v.strip_suffix('%') {
         return Fx::parse_decimal(p).map(SizeValue::Pct);
+    }
+    if let Some(vw) = v.strip_suffix("vw") {
+        return Fx::parse_decimal(vw).map(SizeValue::Vw);
+    }
+    if let Some(vh) = v.strip_suffix("vh") {
+        return Fx::parse_decimal(vh).map(SizeValue::Vh);
     }
     Fx::parse_px(v).map(SizeValue::Px)
 }

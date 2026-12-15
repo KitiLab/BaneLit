@@ -816,3 +816,46 @@ fn dev_mode_grants_packaged_permissions_and_denied_calls_throw() {
     );
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn pre_tag_and_vh_vw_units_work() {
+    let html = r#"<!DOCTYPE html>
+<html>
+<head><style>#box { width: 50vw; height: 25vh; }</style></head>
+<body>
+  <div id="box"></div>
+  <pre id="p">line1
+line2</pre>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_pre_vhvw_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "pre.html",
+        html,
+        storage.clone(),
+        400,
+        400,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    app.render_if_needed();
+    let doc = &app.state.doc;
+    let box_id = doc.get_element_by_id("box").unwrap();
+    let pre_id = doc.get_element_by_id("p").unwrap();
+    let root = app.layout.as_ref().unwrap();
+    fn find(
+        b: &banelit_layout::LayoutBox,
+        id: banelit_core::dom::NodeId,
+    ) -> Option<&banelit_layout::LayoutBox> {
+        if b.node == Some(id) {
+            return Some(b);
+        }
+        b.children.iter().find_map(|c| find(c, id))
+    }
+    let lb = find(root, box_id).unwrap();
+    assert_eq!(lb.width.to_int_round(), 200);
+    assert_eq!(lb.height.to_int_round(), 100);
+    let lp = find(root, pre_id).unwrap();
+    assert_eq!(lp.lines.len(), 2);
+    let _ = std::fs::remove_file(&storage);
+}
