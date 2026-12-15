@@ -254,6 +254,9 @@ impl Document {
     pub fn set_text_content(&mut self, node: NodeId, text: &str) {
         match &mut self.nodes[node.0].kind {
             NodeKind::Text(s) => {
+                if s == text {
+                    return;
+                }
                 *s = text.to_string();
                 self.mark_dirty(
                     node,
@@ -264,6 +267,23 @@ impl Document {
                 );
             }
             NodeKind::Element(_) => {
+                if self.nodes[node.0].children.len() == 1 {
+                    let cid = self.nodes[node.0].children[0];
+                    if let NodeKind::Text(s) = &mut self.nodes[cid.0].kind {
+                        if s == text {
+                            return;
+                        }
+                        *s = text.to_string();
+                        self.mark_dirty(
+                            cid,
+                            DirtyFlags {
+                                style: false,
+                                layout: true,
+                            },
+                        );
+                        return;
+                    }
+                }
                 self.nodes[node.0].children.clear();
                 let tid = self.create_text(text);
                 self.append_child(node, tid);
@@ -442,5 +462,24 @@ impl Document {
         for n in &mut self.nodes {
             n.dirty = DirtyFlags::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_text_content_same_text_is_noop_without_dirty_or_alloc() {
+        let mut doc = Document::new();
+        let el = doc.create_element("div");
+        doc.set_text_content(el, "hello");
+        doc.clear_all_dirty();
+        let before_count = doc.live_node_count();
+
+        doc.set_text_content(el, "hello");
+        assert_eq!(doc.live_node_count(), before_count);
+        assert!(!doc.node(el).dirty.layout);
+        assert!(!doc.node(doc.node(el).children[0]).dirty.layout);
     }
 }
