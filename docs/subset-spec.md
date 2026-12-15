@@ -6,7 +6,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 
 ## HTML Subset
 - Document: `<!DOCTYPE html>`, `<html>`, `<head>`, `<title>`, `<meta>`, `<link>` (local `rel="stylesheet"` loaded; icon/manifest metadata ignored), `<noscript>`, `<style>`, `<body>`.
-- Block/Container: `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<form>`, `<p>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`, `<hr>`.
+- Block/Container: `<div>`, `<section>`, `<header>`, `<footer>`, `<main>`, `<nav>`, `<form>`, `<p>`, `<pre>`, `<h1>`..`<h6>`, `<ul>`, `<ol>`, `<li>`, `<hr>`.
 - Inline/Text: `<span>`, `<a>`, `<strong>`, `<em>`, `<i>`, `<small>`, `<code>`, `<br>`.
 - Media & Vector (v0.2+): `<img>` (`src`, `alt`, `width`, `height` — PNG/JPEG), `<canvas>` (`width`, `height`, `getContext("2d")`: `fillRect`, `strokeRect`, `clearRect`, `beginPath`, `moveTo`, `lineTo`, `arc`, `fill`, `stroke`), `<svg>` (`viewBox`, `width`, `height`), `<rect>` (`x`, `y`, `width`, `height`, `rx`, `fill`, `stroke`, `stroke-width`), `<circle>` (`cx`, `cy`, `r`, `fill`, `stroke`, `stroke-width`), `<line>` (`x1`, `y1`, `x2`, `y2`, `stroke`, `stroke-width`), `<path>` (`d` with `M/L/H/V/Q/C/Z`, `fill`, `stroke`, `stroke-width`).
 - Interactive/Controls: `<button>`, `<input>` (`type="text"` | `"password"` | `"number"` | `"email"` | `"search"` | `"url"` | `"range"` | `"date"` | `"file"` | `"checkbox"` | `"radio"` | `"submit"`), `<textarea>`, `<select>`, `<option>`, `<dialog>`, `<label>`.
@@ -30,7 +30,7 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - Inherited properties: `color`, `font-size`, `font-weight`, `line-height`, `text-align`, `direction`, `visibility`.
 
 ### Units & Values
-- Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `em`, `rem`, `%` (where specified), `0`.
+- Lengths: `px` (integer or decimal parsed to 1/64 px fixed-point), `em`, `rem`, `vw`, `vh`, `%` (where specified), `0`.
 - Colors: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)`, `rgba(r,g,b,a)`, named (`black`, `white`, `red`, `green`, `blue`, `gray`, `transparent`).
 - Keywords: `auto`, `none`, `inherit`.
 

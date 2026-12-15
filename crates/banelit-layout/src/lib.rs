@@ -94,6 +94,10 @@ impl LayoutBox {
     }
 }
 
+std::thread_local! {
+    static VIEWPORT_SIZE: std::cell::Cell<(Fx, Fx)> = const { std::cell::Cell::new((Fx::ZERO, Fx::ZERO)) };
+}
+
 /// Lay out the document's `<body>` (or root) within `viewport_w` x `viewport_h`.
 pub fn layout_document(
     doc: &Document,
@@ -102,6 +106,7 @@ pub fn layout_document(
     viewport_h: Fx,
     measurer: &dyn TextMeasurer,
 ) -> Option<LayoutBox> {
+    VIEWPORT_SIZE.with(|c| c.set((viewport_w, viewport_h)));
     let target = doc.body().unwrap_or(doc.root);
     layout_node(
         doc,
@@ -122,6 +127,14 @@ fn resolve_size(val: SizeValue, containing: Option<Fx>) -> Option<Fx> {
         SizeValue::Auto => None,
         SizeValue::Px(px) => Some(px),
         SizeValue::Pct(pct) => containing.map(|c| c.mul_fx(pct).div_int(100)),
+        SizeValue::Vw(vw) => {
+            let vp_w = VIEWPORT_SIZE.with(|c| c.get().0);
+            Some(vp_w.mul_fx(vw).div_int(100))
+        }
+        SizeValue::Vh(vh) => {
+            let vp_h = VIEWPORT_SIZE.with(|c| c.get().1);
+            Some(vp_h.mul_fx(vh).div_int(100))
+        }
     }
 }
 
@@ -513,6 +526,7 @@ fn collect_inline_items(
     styles: &[ComputedStyle],
     nodes: &[NodeId],
     out: &mut Vec<InlineItem>,
+    in_pre: bool,
 ) {
     for &id in nodes {
         let st = &styles[id.0];
@@ -521,14 +535,39 @@ fn collect_inline_items(
         }
         match &doc.node(id).kind {
             NodeKind::Text(t) => {
-                out.push(InlineItem {
-                    node: id,
-                    text: t.clone(),
-                    font_size: st.font_size,
-                    weight: st.font_weight,
-                    line_height: st.line_height,
-                    is_br: false,
-                });
+                if in_pre && t.contains('\n') {
+                    for (idx, part) in t.split('\n').enumerate() {
+                        if idx > 0 {
+                            out.push(InlineItem {
+                                node: id,
+                                text: String::new(),
+                                font_size: st.font_size,
+                                weight: st.font_weight,
+                                line_height: st.line_height,
+                                is_br: true,
+                            });
+                        }
+                        if !part.is_empty() {
+                            out.push(InlineItem {
+                                node: id,
+                                text: part.to_string(),
+                                font_size: st.font_size,
+                                weight: st.font_weight,
+                                line_height: st.line_height,
+                                is_br: false,
+                            });
+                        }
+                    }
+                } else {
+                    out.push(InlineItem {
+                        node: id,
+                        text: t.clone(),
+                        font_size: st.font_size,
+                        weight: st.font_weight,
+                        line_height: st.line_height,
+                        is_br: false,
+                    });
+                }
             }
             NodeKind::Element(el) => {
                 if el.tag == "br" {
@@ -542,7 +581,7 @@ fn collect_inline_items(
                     });
                 } else {
                     let children = &doc.node(id).children;
-                    collect_inline_items(doc, styles, children, out);
+                    collect_inline_items(doc, styles, children, out, in_pre || el.tag == "pre");
                 }
             }
             NodeKind::Document => {}
@@ -766,10 +805,11 @@ fn layout_block_children(
         return (Vec::new(), Vec::new(), Fx::ZERO);
     }
 
+    let in_pre = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "pre");
     let all_inline = visible.iter().all(|&id| is_inline_node(doc, styles, id));
     if all_inline {
         let mut items = Vec::new();
-        collect_inline_items(doc, styles, &visible, &mut items);
+        collect_inline_items(doc, styles, &visible, &mut items, in_pre);
         let (lines, h) = layout_inline_runs(
             &items,
             cx,
@@ -793,7 +833,7 @@ fn layout_block_children(
                 i += 1;
             }
             let mut items = Vec::new();
-            collect_inline_items(doc, styles, &visible[start..i], &mut items);
+            collect_inline_items(doc, styles, &visible[start..i], &mut items, in_pre);
             let (lines, h) = layout_inline_runs(
                 &items,
                 cx,
