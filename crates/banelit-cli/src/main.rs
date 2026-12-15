@@ -17,7 +17,7 @@ use banelit_shell::{BaneLitApp, load_events, run_window};
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        if let Some((html, modules)) = read_embedded_app() {
+        if let Some((html, modules, extra_fonts, sys_fb)) = read_embedded_app() {
             let storage_path = env::current_exe()
                 .unwrap_or_else(|_| PathBuf::from("app"))
                 .with_extension("storage.tsv");
@@ -25,7 +25,7 @@ fn main() {
                 storage: true,
                 ..Default::default()
             };
-            let app = BaneLitApp::from_html_with_modules(
+            let mut app = BaneLitApp::from_html_with_modules(
                 "embedded.html",
                 &html,
                 storage_path,
@@ -39,6 +39,10 @@ fn main() {
                 eprintln!("{d}");
                 process::exit(1);
             });
+            if let Err(e) = app.add_fonts(extra_fonts, sys_fb) {
+                eprintln!("{e}");
+                process::exit(1);
+            }
             if let Err(e) = run_window(app, "BaneLit", None) {
                 eprintln!("{e}");
                 process::exit(1);
@@ -208,6 +212,11 @@ fn cmd_run(args: &[String]) {
         eprintln!("{d}");
         process::exit(1);
     });
+    let (env_fonts, env_sys_fb) = load_env_fonts();
+    if let Err(e) = app.add_fonts(env_fonts, env_sys_fb) {
+        eprintln!("{e}");
+        process::exit(1);
+    }
 
     if let Some(rp) = replay {
         let events = load_events(&rp).unwrap_or_else(|e| {
@@ -237,7 +246,27 @@ fn cmd_run(args: &[String]) {
     }
 }
 
-fn read_embedded_app() -> Option<(String, Vec<(String, String)>)> {
+fn load_env_fonts() -> (Vec<Vec<u8>>, bool) {
+    let mut out = Vec::new();
+    if let Ok(paths) = env::var("BANELIT_FONT_FILES") {
+        for p in env::split_paths(&paths) {
+            if !p.as_os_str().is_empty() {
+                match fs::read(&p) {
+                    Ok(bytes) => out.push(bytes),
+                    Err(e) => {
+                        eprintln!("error reading font file {}: {e}", p.display());
+                        process::exit(1);
+                    }
+                }
+            }
+        }
+    }
+    let sys_fb = env::var_os("BANELIT_SYSTEM_FALLBACK").is_some();
+    (out, sys_fb)
+}
+
+#[allow(clippy::type_complexity)]
+fn read_embedded_app() -> Option<(String, Vec<(String, String)>, Vec<Vec<u8>>, bool)> {
     use std::io::{Read, Seek, SeekFrom};
     let exe = env::current_exe().ok()?;
     let mut f = fs::File::open(exe).ok()?;
@@ -256,7 +285,7 @@ fn read_embedded_app() -> Option<(String, Vec<(String, String)>)> {
         f.seek(SeekFrom::End(-(16 + len as i64))).ok()?;
         let mut buf = vec![0u8; len as usize];
         f.read_exact(&mut buf).ok()?;
-        return Some((String::from_utf8(buf).ok()?, Vec::new()));
+        return Some((String::from_utf8(buf).ok()?, Vec::new(), Vec::new(), false));
     }
     if &footer[8..] == b"BLPKG01!" && file_len >= 24 {
         f.seek(SeekFrom::End(-24)).ok()?;
@@ -275,9 +304,61 @@ fn read_embedded_app() -> Option<(String, Vec<(String, String)>)> {
         f.read_exact(&mut mods_buf).ok()?;
         let html = String::from_utf8(html_buf).ok()?;
         let mods = decode_modules_blob(&mods_buf)?;
-        return Some((html, mods));
+        return Some((html, mods, Vec::new(), false));
+    }
+    if &footer[8..] == b"BLPKG02!" && file_len >= 36 {
+        f.seek(SeekFrom::End(-36)).ok()?;
+        let mut hdr = [0u8; 36];
+        f.read_exact(&mut hdr).ok()?;
+        let flags = u32::from_le_bytes(hdr[0..4].try_into().ok()?);
+        let html_len = u64::from_le_bytes(hdr[4..12].try_into().ok()?);
+        let mods_len = u64::from_le_bytes(hdr[12..20].try_into().ok()?);
+        let fonts_len = u64::from_le_bytes(hdr[20..28].try_into().ok()?);
+        let total = 36u64
+            .checked_add(html_len)?
+            .checked_add(mods_len)?
+            .checked_add(fonts_len)?;
+        if total > file_len {
+            return None;
+        }
+        f.seek(SeekFrom::End(-(total as i64))).ok()?;
+        let mut html_buf = vec![0u8; html_len as usize];
+        f.read_exact(&mut html_buf).ok()?;
+        let mut mods_buf = vec![0u8; mods_len as usize];
+        f.read_exact(&mut mods_buf).ok()?;
+        let mut fonts_buf = vec![0u8; fonts_len as usize];
+        f.read_exact(&mut fonts_buf).ok()?;
+        let html = String::from_utf8(html_buf).ok()?;
+        let mods = if mods_buf.is_empty() {
+            Vec::new()
+        } else {
+            decode_modules_blob(&mods_buf)?
+        };
+        let fonts = if fonts_buf.is_empty() {
+            Vec::new()
+        } else {
+            decode_fonts_blob(&fonts_buf)?
+        };
+        return Some((html, mods, fonts, (flags & 1) != 0));
     }
     None
+}
+
+fn decode_fonts_blob(buf: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if buf.len() < 4 {
+        return None;
+    }
+    let count = u32::from_le_bytes(buf[0..4].try_into().ok()?) as usize;
+    let mut pos = 4usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let flen = u32::from_le_bytes(buf.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        let bytes = buf.get(pos..pos + flen)?.to_vec();
+        pos += flen;
+        out.push(bytes);
+    }
+    Some(out)
 }
 
 fn decode_modules_blob(buf: &[u8]) -> Option<Vec<(String, String)>> {

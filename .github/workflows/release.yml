@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - target: darwin-amd64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - target: linux-amd64
+            os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - target: windows-amd64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install Linux dependencies
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Build runtime (${{ matrix.target }})
+        run: cargo build --release -p banelit-cli --target ${{ matrix.rust_target }}
+
+      - name: Build CLI (${{ matrix.target }})
+        shell: bash
+        run: |
+          cd tools
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -ldflags "-s -w -X main.cliVersion=${GITHUB_REF_NAME}" -o ../banelit-${{ matrix.target }}${{ matrix.ext }} ./cmd/banelit
+
+      - name: Package release archive (${{ matrix.target }})
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          STAGE="stage-${{ matrix.target }}"
+          mkdir -p "$STAGE/bin" "$STAGE/fonts"
+          cp "banelit-${{ matrix.target }}${{ matrix.ext }}" "$STAGE/bin/banelit${{ matrix.ext }}"
+          cp "target/${{ matrix.rust_target }}/release/banelit${{ matrix.ext }}" "$STAGE/bin/banelit-runtime${{ matrix.ext }}"
+          cp "target/${{ matrix.rust_target }}/release/banelit${{ matrix.ext }}" "banelit-runtime-${{ matrix.target }}${{ matrix.ext }}"
+          cp assets/fonts/*.ttf assets/fonts/*.txt "$STAGE/fonts/"
+          cp LICENSE-MIT LICENSE-APACHE README.md minisign.pub "$STAGE/"
+          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+            tar -C "$STAGE" -czf "banelit-${TAG}-${{ matrix.target }}.tar.gz" .
+          else
+            (cd "$STAGE" && 7z a "../banelit-${TAG}-${{ matrix.target }}.zip" .)
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            banelit-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive }}
+            banelit-runtime-${{ matrix.target }}${{ matrix.ext }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+
+      - name: Checksum and sign release
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "MINISIGN_SECRET_KEY secret is not set" >&2
+            exit 1
+          fi
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > /tmp/minisign.key
+          chmod 600 /tmp/minisign.key
+          cd dist
+          sha256sum banelit-* > SHA256SUMS
+          minisign -S -s /tmp/minisign.key -m SHA256SUMS
+          minisign -Vm SHA256SUMS -p ../minisign.pub
+          rm -f /tmp/minisign.key
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          FLAGS=""
+          if [[ "$TAG" == *-* ]]; then
+            FLAGS="--prerelease"
+          fi
+          gh release create "$TAG" dist/* \
+            --title "BaneLit $TAG" \
+            --generate-notes \
+            $FLAGS

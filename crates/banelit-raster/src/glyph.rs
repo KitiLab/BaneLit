@@ -149,6 +149,27 @@ impl EmbeddedFont {
         }
     }
 
+    pub fn add_font_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let face = Face::parse(leaked, 0).map_err(|e| format!("invalid font bytes: {e}"))?;
+        let units_per_em = face.units_per_em() as i64;
+        self.faces.push(FontEntry {
+            bytes: leaked,
+            face,
+            buzz: OnceLock::new(),
+            units_per_em,
+        });
+        self.cache.clear();
+        Ok(())
+    }
+
+    pub fn enable_system_fallback(&mut self) {
+        for bytes in load_system_fallback_fonts() {
+            self.faces.push(FontEntry::from_bytes(bytes));
+        }
+        self.cache.clear();
+    }
+
     pub fn ascender_px(&self, font_size: Fx) -> i32 {
         let primary = &self.faces[0];
         let asc = primary.face.ascender() as i64;
@@ -469,7 +490,6 @@ fn is_bidi_neutral(ch: char) -> bool {
     )
 }
 
-#[cfg(feature = "system-fallback")]
 fn load_system_fallback_fonts() -> Vec<&'static [u8]> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     #[cfg(target_os = "macos")]
@@ -497,7 +517,6 @@ fn load_system_fallback_fonts() -> Vec<&'static [u8]> {
     out
 }
 
-#[cfg(feature = "system-fallback")]
 fn collect_ttf_in_dir(dir: &std::path::Path, out: &mut Vec<&'static [u8]>, limit: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

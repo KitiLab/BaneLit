@@ -40,6 +40,13 @@
 ## 빠른 시작
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/KitiLab/BaneLit/main/install.sh | sh
+```
+```powershell
+irm https://raw.githubusercontent.com/KitiLab/BaneLit/main/install.ps1 | iex
+```
+
+```sh
 git clone https://github.com/KitiLab/BaneLit.git
 cd BaneLit
 

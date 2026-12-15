@@ -1,10 +1,10 @@
-#![cfg(feature = "font-all")]
-
 use banelit_core::fx::Fx;
-use banelit_raster::{EmbeddedFont, render_html_scaled};
+use banelit_raster::{EmbeddedFont, render_html_scaled_with_font};
 
+#[cfg(feature = "font-all")]
 #[test]
 fn every_font_pack_has_glyphs_and_renders_deterministically() {
+    use banelit_raster::render_html_scaled;
     let font = EmbeddedFont::new();
     let samples = [
         ("latin", "Hello BaneLit 123!"),
@@ -52,6 +52,7 @@ fn every_font_pack_has_glyphs_and_renders_deterministically() {
     assert!(!font.has_glyph('\u{10FFFD}'));
 }
 
+#[cfg(feature = "font-all")]
 #[test]
 fn arabic_hebrew_bidi_and_indic_shaping_produce_shaped_glyphs() {
     let font = EmbeddedFont::new();
@@ -75,4 +76,25 @@ fn arabic_hebrew_bidi_and_indic_shaping_produce_shaped_glyphs() {
     let deva = font.shape_text_dir("क्षत्रिय", sz, false);
     assert!(!deva.is_empty());
     assert!(deva.iter().all(|g| g.gid.0 != 0));
+}
+
+#[cfg(not(feature = "font-all"))]
+#[test]
+fn runtime_font_packs_match_golden_pixels_without_compile_features() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::fs::read_to_string(root.join("apps/notes-cjk/index.html")).unwrap();
+    let mut font = EmbeddedFont::new();
+    for file in [
+        "MPLUS1p-Regular.ttf",
+        "NotoSansSC-Regular.ttf",
+        "NotoSansKR-Regular.ttf",
+    ] {
+        let bytes = std::fs::read(root.join("assets/fonts").join(file)).unwrap();
+        font.add_font_bytes(bytes).unwrap();
+    }
+    let fb =
+        render_html_scaled_with_font("notes-cjk.html", &src, 480, 320, Fx::ONE, &mut font).unwrap();
+    let png = fb.encode_png().unwrap();
+    let golden = std::fs::read(root.join("tests/golden/cjk_notes.png")).unwrap();
+    assert_eq!(png, golden);
 }

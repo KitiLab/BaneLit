@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,5 +178,43 @@ func TestResolveFontsOptionAndWarnings(t *testing.T) {
 	}
 	if fbFeats := cargoFeaturesForFonts("cjk-kr,system-fallback", raw, nil); fbFeats != "font-cjk-kr,system-fallback" {
 		t.Fatalf("expected font-cjk-kr,system-fallback, got %q", fbFeats)
+	}
+
+	files, sysFb, err := resolveFontFiles("cjk-kr,system-fallback", raw, nil)
+	if err != nil || !sysFb || len(files) != 1 || !strings.HasSuffix(files[0], "NotoSansKR-Regular.ttf") {
+		t.Fatalf("unexpected resolveFontFiles: files=%v sysFb=%v err=%v", files, sysFb, err)
+	}
+}
+
+func TestDownloadVerifiedRuntimeChecksSHA256(t *testing.T) {
+	payload := []byte("fake-runtime-binary")
+	sum := sha256.Sum256(payload)
+	sums := hex.EncodeToString(sum[:]) + "  banelit-runtime-linux-arm64\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/SHA256SUMS":
+			_, _ = w.Write([]byte(sums))
+		case "/banelit-runtime-linux-arm64":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BANELIT_RELEASE_BASE_URL", srv.URL)
+	got, err := downloadVerifiedRuntime("linux-arm64", "")
+	if err != nil {
+		t.Fatalf("downloadVerifiedRuntime failed: %v", err)
+	}
+	b, _ := os.ReadFile(got)
+	if string(b) != string(payload) {
+		t.Fatalf("cached runtime mismatch")
+	}
+
+	// Tampered SHA256 must fail
+	if err := verifySHA256FromSums([]byte(strings.Repeat("0", 64)+"  banelit-runtime-linux-arm64\n"), "banelit-runtime-linux-arm64", payload); err == nil {
+		t.Fatal("expected checksum mismatch error")
 	}
 }
