@@ -87,7 +87,7 @@ impl BaneLitApp {
             width,
             height,
             host,
-            banelit_core::permissions::PermissionPolicy::standard_app(),
+            banelit_core::permissions::PermissionPolicy::packaged_app(),
         )
     }
 

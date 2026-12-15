@@ -170,6 +170,18 @@ fn with_state<R>(f: impl FnOnce(&mut ScriptState) -> R) -> R {
     })
 }
 
+fn deny_permission<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    st: &mut ScriptState,
+    api: &str,
+    perm: &str,
+) -> rquickjs::Error {
+    let msg = format!("permission denied: {api} requires {perm} permission");
+    eprintln!("banelit warning: {msg}");
+    st.console_logs.push(format!("warning: {msg}"));
+    rquickjs::Exception::throw_message(ctx, &msg)
+}
+
 struct StateGuard;
 impl Drop for StateGuard {
     fn drop(&mut self) {
@@ -715,61 +727,76 @@ impl QuickJsEngine {
             )?;
             g.set(
                 "__bl_storage_get",
-                Function::new(ctx.clone(), |k: String| -> Option<String> {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
-                            return None;
-                        }
-                        st.storage.get(&k).cloned()
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, k: String| -> rquickjs::Result<Option<String>> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Storage) != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(&ctx, st, "storage.getItem", "storage"));
+                            }
+                            Ok(st.storage.get(&k).cloned())
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_storage_set",
-                Function::new(ctx.clone(), |k: String, v: String| {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
-                            return;
-                        }
-                        st.storage.insert(k, v);
-                        st.save_storage();
-                    });
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, k: String, v: String| -> rquickjs::Result<()> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Storage) != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(&ctx, st, "storage.setItem", "storage"));
+                            }
+                            st.storage.insert(k, v);
+                            st.save_storage();
+                            Ok(())
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_storage_remove",
-                Function::new(ctx.clone(), |k: String| {
+                Function::new(ctx.clone(), |ctx: Ctx<'_>, k: String| -> rquickjs::Result<()> {
                     with_state(|st| {
                         if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
-                            return;
+                            return Err(deny_permission(&ctx, st, "storage.removeItem", "storage"));
                         }
                         st.storage.remove(&k);
                         st.save_storage();
-                    });
+                        Ok(())
+                    })
                 })?,
             )?;
             g.set(
                 "__bl_storage_clear",
-                Function::new(ctx.clone(), || {
+                Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<()> {
                     with_state(|st| {
                         if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
-                            return;
+                            return Err(deny_permission(&ctx, st, "storage.clear", "storage"));
                         }
                         st.storage.clear();
                         st.save_storage();
-                    });
+                        Ok(())
+                    })
                 })?,
             )?;
             g.set(
                 "__bl_storage_keys",
-                Function::new(ctx.clone(), || -> Vec<String> {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Storage) != PermissionDecision::Allow {
-                            return Vec::new();
-                        }
-                        st.storage.keys().cloned().collect()
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>| -> rquickjs::Result<Vec<String>> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Storage) != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(&ctx, st, "storage.keys", "storage"));
+                            }
+                            Ok(st.storage.keys().cloned().collect())
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_random_bytes",
@@ -955,146 +982,206 @@ impl QuickJsEngine {
             )?;
             g.set(
                 "__bl_dialog_open",
-                Function::new(ctx.clone(), |title: String| -> Option<String> {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Filesystem) != PermissionDecision::Allow
-                        {
-                            return None;
-                        }
-                        match st.host.open_file_dialog(&title) {
-                            Ok(p) => p,
-                            Err(e) => Some(e),
-                        }
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, title: String| -> rquickjs::Result<Option<String>> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Filesystem)
+                                != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "dialog.openFile",
+                                    "filesystem",
+                                ));
+                            }
+                            Ok(match st.host.open_file_dialog(&title) {
+                                Ok(p) => p,
+                                Err(e) => Some(e),
+                            })
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_dialog_save",
                 Function::new(
                     ctx.clone(),
-                    |title: String, def: String| -> Option<String> {
+                    |ctx: Ctx<'_>, title: String, def: String| -> rquickjs::Result<Option<String>> {
                         with_state(|st| {
                             if st.permissions.check(Permission::Filesystem)
                                 != PermissionDecision::Allow
                             {
-                                return None;
+                                return Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "dialog.saveFile",
+                                    "filesystem",
+                                ));
                             }
-                            match st.host.save_file_dialog(&title, &def) {
+                            Ok(match st.host.save_file_dialog(&title, &def) {
                                 Ok(p) => p,
                                 Err(e) => Some(e),
-                            }
+                            })
                         })
                     },
                 )?,
             )?;
             g.set(
                 "__bl_clipboard_read",
-                Function::new(ctx.clone(), || -> String {
+                Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<String> {
                     with_state(|st| {
                         if st.permissions.check(Permission::Clipboard) != PermissionDecision::Allow
                         {
-                            return String::new();
+                            return Err(deny_permission(
+                                &ctx,
+                                st,
+                                "clipboard.readText",
+                                "clipboard",
+                            ));
                         }
-                        st.host.clipboard_read()
+                        Ok(st.host.clipboard_read())
                     })
                 })?,
             )?;
             g.set(
                 "__bl_clipboard_write",
-                Function::new(ctx.clone(), |text: String| {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Clipboard) != PermissionDecision::Allow
-                        {
-                            return;
-                        }
-                        st.host.clipboard_write(&text);
-                    });
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, text: String| -> rquickjs::Result<()> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Clipboard)
+                                != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "clipboard.writeText",
+                                    "clipboard",
+                                ));
+                            }
+                            st.host.clipboard_write(&text);
+                            Ok(())
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_set_menu",
-                Function::new(ctx.clone(), |csv: String| -> String {
-                    let items: Vec<String> = csv
-                        .split('\n')
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect();
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Menu) != PermissionDecision::Allow {
-                            return "permission denied".to_string();
-                        }
-                        match st.host.set_menu(&items) {
-                            Ok(()) => "ok".to_string(),
-                            Err(e) => e,
-                        }
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, csv: String| -> rquickjs::Result<String> {
+                        let items: Vec<String> = csv
+                            .split('\n')
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Menu) != PermissionDecision::Allow {
+                                return Err(deny_permission(&ctx, st, "app.setMenu", "menu"));
+                            }
+                            Ok(match st.host.set_menu(&items) {
+                                Ok(()) => "ok".to_string(),
+                                Err(e) => e,
+                            })
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_set_tray",
-                Function::new(ctx.clone(), |title: String| -> String {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Tray) != PermissionDecision::Allow {
-                            return "permission denied".to_string();
-                        }
-                        match st.host.set_tray(&title) {
-                            Ok(()) => "ok".to_string(),
-                            Err(e) => e,
-                        }
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, title: String| -> rquickjs::Result<String> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Tray) != PermissionDecision::Allow {
+                                return Err(deny_permission(&ctx, st, "app.setTray", "tray"));
+                            }
+                            Ok(match st.host.set_tray(&title) {
+                                Ok(()) => "ok".to_string(),
+                                Err(e) => e,
+                            })
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_open_window",
-                Function::new(ctx.clone(), |title: String, html: String| -> String {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Windows) != PermissionDecision::Allow {
-                            return "permission denied".to_string();
-                        }
-                        match st.host.open_window(&title, &html) {
-                            Ok(id) => id.to_string(),
-                            Err(e) => e,
-                        }
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, title: String, html: String| -> rquickjs::Result<String> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Windows)
+                                != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(&ctx, st, "app.openWindow", "windows"));
+                            }
+                            Ok(match st.host.open_window(&title, &html) {
+                                Ok(id) => id.to_string(),
+                                Err(e) => e,
+                            })
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_notify",
-                Function::new(ctx.clone(), |title: String, body: String| -> String {
-                    with_state(|st| {
-                        if st.permissions.check(Permission::Notifications)
-                            != PermissionDecision::Allow
-                        {
-                            return "permission denied".to_string();
-                        }
-                        match st.host.notify(&title, &body) {
-                            Ok(()) => "ok".to_string(),
-                            Err(e) => e,
-                        }
-                    })
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, title: String, body: String| -> rquickjs::Result<String> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Notifications)
+                                != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "app.notify",
+                                    "notifications",
+                                ));
+                            }
+                            Ok(match st.host.notify(&title, &body) {
+                                Ok(()) => "ok".to_string(),
+                                Err(e) => e,
+                            })
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_open_external",
-                Function::new(ctx.clone(), |url: String| -> String {
-                    let allowed = with_state(|st| st.permissions.is_host_allowed(&url));
-                    if !allowed {
-                        return "permission denied".to_string();
-                    }
-                    #[cfg(target_os = "macos")]
-                    let res = std::process::Command::new("open").arg(&url).status();
-                    #[cfg(target_os = "linux")]
-                    let res = std::process::Command::new("xdg-open").arg(&url).status();
-                    #[cfg(target_os = "windows")]
-                    let res = std::process::Command::new("cmd")
-                        .args(["/C", "start", "", &url])
-                        .status();
-                    match res {
-                        Ok(s) if s.success() => "ok".to_string(),
-                        Ok(s) => format!("exit {s}"),
-                        Err(e) => e.to_string(),
-                    }
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, url: String| -> rquickjs::Result<String> {
+                        let allowed = with_state(|st| {
+                            if !st.permissions.is_host_allowed(&url) {
+                                Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "app.openExternal",
+                                    "network/allowed_hosts",
+                                ))
+                            } else {
+                                Ok(())
+                            }
+                        });
+                        allowed?;
+                        #[cfg(target_os = "macos")]
+                        let res = std::process::Command::new("open").arg(&url).status();
+                        #[cfg(target_os = "linux")]
+                        let res = std::process::Command::new("xdg-open").arg(&url).status();
+                        #[cfg(target_os = "windows")]
+                        let res = std::process::Command::new("cmd")
+                            .args(["/C", "start", "", &url])
+                            .status();
+                        Ok(match res {
+                            Ok(s) if s.success() => "ok".to_string(),
+                            Ok(s) => format!("exit {s}"),
+                            Err(e) => e.to_string(),
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_single_instance",
@@ -1127,22 +1214,32 @@ impl QuickJsEngine {
             )?;
             g.set(
                 "__bl_app_set_autostart",
-                Function::new(ctx.clone(), |name: String, enabled: bool| -> String {
-                    let allowed = with_state(|st| {
-                        st.permissions.check(Permission::Filesystem) == PermissionDecision::Allow
-                    });
-                    if !allowed {
-                        return "permission denied".to_string();
-                    }
-                    let clean: String = name
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                        .collect();
-                    if clean.is_empty() {
-                        return "invalid app name".to_string();
-                    }
-                    set_os_autostart(&clean, enabled)
-                })?,
+                Function::new(
+                    ctx.clone(),
+                    |ctx: Ctx<'_>, name: String, enabled: bool| -> rquickjs::Result<String> {
+                        with_state(|st| {
+                            if st.permissions.check(Permission::Filesystem)
+                                != PermissionDecision::Allow
+                            {
+                                return Err(deny_permission(
+                                    &ctx,
+                                    st,
+                                    "app.setAutoStart",
+                                    "filesystem",
+                                ));
+                            }
+                            Ok(())
+                        })?;
+                        let clean: String = name
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                            .collect();
+                        if clean.is_empty() {
+                            return Ok("invalid app name".to_string());
+                        }
+                        Ok(set_os_autostart(&clean, enabled))
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_app_call_plugin",
@@ -2499,11 +2596,19 @@ mod tests {
         assert_eq!(collect_text(&state.doc, msg), "clicked");
         assert_eq!(state.storage.get("k").map(String::as_str), Some("v"));
 
-        // Verify PermissionPolicy::Deny blocks storage writes
+        // Verify PermissionPolicy::Deny throws and logs warning on storage writes
         state.permissions.storage = false;
-        js.eval(r#"storage.setItem("blocked", "1");"#, &mut state)
-            .unwrap();
+        assert!(
+            js.eval(r#"storage.setItem("blocked", "1");"#, &mut state)
+                .is_err()
+        );
         assert_eq!(state.storage.get("blocked"), None);
+        assert!(
+            state
+                .console_logs
+                .iter()
+                .any(|l| l.contains("permission denied"))
+        );
 
         let _ = std::fs::remove_file(&tmp);
     }
@@ -2610,18 +2715,25 @@ mod tests {
         let mut js = QuickJsEngine::new().unwrap();
         js.eval(
             r#"
-            const m = app.setMenu(["File"]);
-            const t = app.setTray("Tray");
-            const w = app.openWindow("Sub", "<html></html>");
+            const catchMsg = (fn) => { try { fn(); return "ok"; } catch (e) { return e.message; } };
+            const m = catchMsg(() => app.setMenu(["File"]));
+            const t = catchMsg(() => app.setTray("Tray"));
+            const w = catchMsg(() => app.openWindow("Sub", "<html></html>"));
             document.getElementById("out").textContent = [m, t, w].join("|");
             "#,
             &mut state,
         )
         .unwrap();
         let out = state.doc.get_element_by_id("out").unwrap();
-        assert_eq!(
-            collect_text(&state.doc, out),
-            "permission denied|permission denied|permission denied"
+        let text = collect_text(&state.doc, out);
+        assert!(text.contains("permission denied: app.setMenu"));
+        assert!(text.contains("permission denied: app.setTray"));
+        assert!(text.contains("permission denied: app.openWindow"));
+        assert!(
+            state
+                .console_logs
+                .iter()
+                .any(|l| l.contains("permission denied"))
         );
         let _ = std::fs::remove_file(&tmp);
     }
@@ -3053,11 +3165,12 @@ mod tests {
         js.eval(
             &format!(
                 r#"
-                const deniedN = app.notify("Hi", "Body");
-                const deniedE = app.openExternal("https://evil.example.com");
+                const catchErr = (fn) => {{ try {{ return fn(); }} catch (e) {{ return e.message; }} }};
+                const deniedN = catchErr(() => app.notify("Hi", "Body"));
+                const deniedE = catchErr(() => app.openExternal("https://evil.example.com"));
                 const first = app.acquireSingleInstance("{lock_name}");
                 const second = app.acquireSingleInstance("{lock_name}");
-                document.getElementById("out").setAttribute("data-a", [deniedN, deniedE, first, second].join("|"));
+                document.getElementById("out").setAttribute("data-a", [deniedN.includes("permission denied"), deniedE.includes("permission denied"), first, second].join("|"));
                 "#
             ),
             &mut state,
@@ -3066,7 +3179,7 @@ mod tests {
         let out = state.doc.get_element_by_id("out").unwrap();
         assert_eq!(
             state.doc.get_attribute(out, "data-a"),
-            Some("permission denied|permission denied|true|false")
+            Some("true|true|true|false")
         );
 
         state.permissions.notifications = true;
@@ -3098,9 +3211,10 @@ mod tests {
             try { new Worker("../secret.js"); res.push("wk_ok"); } catch (e) { res.push("wk_blocked"); }
             try { new WebSocket("ws://evil.example.com"); res.push("ws1_ok"); } catch (e) { res.push("ws1_blocked"); }
             try { new WebSocket("ws://user:pass@127.0.0.1:8080"); res.push("ws2_ok"); } catch (e) { res.push("ws2_blocked"); }
-            res.push(app.notify("t", "b"));
-            res.push(app.openExternal("file:///etc/passwd"));
-            res.push(app.setAutoStart("Demo", true));
+            try { app.notify("t", "b"); res.push("n_ok"); } catch (e) { res.push("permission denied"); }
+            try { app.openExternal("file:///etc/passwd"); res.push("e_ok"); } catch (e) { res.push("permission denied"); }
+            try { app.setAutoStart("Demo", true); res.push("a_ok"); } catch (e) { res.push("permission denied"); }
+            try { clipboard.readText(); res.push("c_ok"); } catch (e) { res.push("clip_denied"); }
             const p = app.callPlugin("unknown", "op", "arg");
             res.push(p.ok ? "pl_ok" : "pl_blocked");
             document.getElementById("out").setAttribute("data-sec", res.join("|"));
@@ -3112,8 +3226,14 @@ mod tests {
         assert_eq!(
             state.doc.get_attribute(out, "data-sec"),
             Some(
-                "wk_blocked|ws1_blocked|ws2_blocked|permission denied|permission denied|permission denied|pl_blocked"
+                "wk_blocked|ws1_blocked|ws2_blocked|permission denied|permission denied|permission denied|clip_denied|pl_blocked"
             )
+        );
+        assert!(
+            state
+                .console_logs
+                .iter()
+                .any(|l| l.contains("clipboard.readText"))
         );
         let _ = std::fs::remove_file(&tmp);
     }
