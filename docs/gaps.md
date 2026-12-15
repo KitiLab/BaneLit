@@ -10,7 +10,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 |---|---|---|
 | Document & structure tags (`html`, `head`, `title`, `style`, `script`, `body`, `div`, `section`, `header`, `footer`, `main`, `nav`) | **working** | `ALLOWED_TAGS` (`html.rs:5-10`) |
 | Typography & list tags (`p`, `h1`–`h6`, `ul`, `ol`, `li`, `span`, `a`, `strong`, `em`, `code`, `br`) | **working** | `ALLOWED_TAGS`; `<a>` has no navigation/click default yet |
-| Form & interactive tags (`button`, `input`, `textarea`, `select`, `option`, `label`, `dialog`) | **partial** | Text `input`, `checkbox`, `radio`, `textarea`, `select`/`option`, `label for`, `button`, `dialog` work; missing `<form>`, `<fieldset>`, `range`/`file` inputs |
+| Form & interactive tags (`button`, `input`, `textarea`, `select`, `option`, `label`, `dialog`) | **partial** | Text `input`, `checkbox`, `radio`, `range`, `file`, `textarea`, `select`/`option`, `label for`, `button`, `dialog` work; missing `<form>`, `<fieldset>`, `date` input |
 | Data & menu tags (`table`, `thead`, `tbody`, `tr`, `th`, `td`, `menu`, `menuitem`) | **partial** | Layout & basic table/menu rendering work; no `colspan`/`rowspan`, no native OS menu binding |
 | Media & vector tags (`img`, `svg`, `rect`, `circle`, `line`, `path`) | **partial** | PNG/JPEG `img` (`data:` or file) and 4 SVG primitives work; missing `<video>`, `<audio>`, `<canvas>`, `<iframe>`, `<polygon>`, `<text>`, `<g>`, `<defs>`, `<use>` |
 | Attributes (`id`, `class`, `type`, `value`, `placeholder`, `disabled`, `open`, `dir`, `role`, `aria-label`, `href`, `src`, `alt`, `width`, `height`, `viewbox`, `data-*`, SVG attrs) | **partial** | `ALLOWED_ATTRS` (`html.rs:14-46`); `placeholder` parsed but not rendered; `style="..."` inline attr rejected; missing `tabindex`, `name`, `checked`, `for`, `title`, `aria-*` beyond `aria-label` |
@@ -27,7 +27,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 | Flexbox (`flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `flex-grow`, `flex-shrink`, `flex-basis`, `gap`) | **partial** | Missing `row-gap`/`column-gap`, `align-self`, `align-content`, `order`, `flex` shorthand |
 | Grid (`grid-template-columns` with `px`, `fr`, `repeat`) | **partial** | Missing `grid-template-rows`, `grid-column`/`grid-row` spans, `minmax()`, `auto-fit`/`auto-fill` |
 | Positioning (`position: static|relative|absolute|fixed`, `top`, `right`, `bottom`, `left`, `z-index`) | **partial** | `static`/`relative`/`absolute`/`fixed` + `z-index` work; missing `sticky` |
-| Visual (`background`/`background-color`, `color`, `opacity`, `box-shadow`, `overflow`, `visibility`) | **partial** | Missing `linear-gradient`, `background-image`, `outline`, `cursor`, `transform`, `filter`, `transition`/`animation` |
+| Visual (`background`/`background-color`, `color`, `opacity`, `box-shadow`, `overflow`, `visibility`) | **partial** | `transition` duration parsed (`transition_ms`); missing `linear-gradient`, `background-image`, `outline`, `cursor`, `filter`, `animation` |
 | Typography (`font-size`, `font-weight`, `line-height`, `text-align`, `text-decoration`, `direction`) | **partial** | `rtl` parsed in `Direction`, not shaped via bidi; `underline`/`line-through` work; missing `font-family`, `font-style`, `white-space`, `text-overflow: ellipsis`, `letter-spacing` |
 | At-rules & variables (`--var`, `var()`, `@media`, `@keyframes`, `@font-face`) | **partial** | `--var` and `var(--name, fallback)` work; `@media`, `@keyframes`, `@font-face` rejected at parse time |
 
@@ -60,7 +60,7 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
 | Application menu (`app.setMenu`) | **missing** | `NativeHost::set_menu` returns `Err("unsupported")` |
 | System tray (`app.setTray`) | **missing** | `NativeHost::set_tray` returns `Err("unsupported")` |
 | Multiple windows (`app.openWindow`) | **missing** | `ShellRunner` holds single `window: Option<Rc<Window>>`; `NativeHost::open_window` returns `Err("unsupported")` |
-| Notifications, deep links, drag-and-drop, global shortcuts, power/screen info | **missing** | Not implemented |
+| Notifications, deep links, drag-and-drop, in-app shortcuts, power/screen info | **partial** | `app.notify`, `app.getLaunchUrl`, `filedrop`, `app.setAutoStart`, `app.registerShortcut` work; missing global OS shortcuts, power/screen info |
 | Auto-updater (`banelit-cli/src/updater.rs`) | **partial** | Local signed file-swapper with `BANELIT_UPDATE_PUBKEY` pinning, downgrade & traversal checks; disabled by default, no HTTP manifest/download |
 | Code signing, notarization, installers (`.dmg`, `.msi`, `.deb`/AppImage) | **missing** | Only basic `.app` / binary bundling in `tools/cmd/banelit` |
 | DevTools (inspector, console, profiler, hot-reload) | **partial** | `banelit dev` restarts on HTML file change; no live DOM/style inspector, JS console, or network panel |
@@ -74,5 +74,5 @@ Grounded in the codebase (`crates/banelit-core`, `crates/banelit-layout`, `crate
   - `cursor` now supported; remaining CSS gaps tracked in `docs/porting.md` (`window`, `location`, `localStorage`).
 - **Unmodified Preact 10.25.4, Vue 3.5.13, and Svelte 4.2.19**:
   - `apps/preact-todo/` (`preact` + `hooks`), `apps/react-app/` (`preact/compat` + zero-Node `.jsx`), `apps/vue-todo/` (`vue.esm-browser.prod.js` template compiler + reactivity), and `apps/svelte-app/` (`svelte/internal` compiled component) all run end-to-end (add, toggle, delete).
-  - Remaining gaps: native menus/tray/multi-window, global shortcuts, `.msi` installer, CSS transitions/animations, audio/video; manual human checks in `docs/human-checks.md`.
+  - Remaining gaps: native menus/tray/multi-window, global OS shortcuts, `.msi` installer, interpolated CSS transitions/animations, audio/video; manual human checks in `docs/human-checks.md`.
 

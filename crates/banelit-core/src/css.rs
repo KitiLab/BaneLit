@@ -241,6 +241,7 @@ pub struct ComputedStyle {
     pub box_shadow: Option<BoxShadow>,
     pub translate_x: Fx,
     pub translate_y: Fx,
+    pub transition_ms: u32,
     pub vars: BTreeMap<String, String>,
     pub overflow: Overflow,
     pub visibility: Visibility,
@@ -292,6 +293,7 @@ impl Default for ComputedStyle {
             box_shadow: None,
             translate_x: Fx::ZERO,
             translate_y: Fx::ZERO,
+            transition_ms: 0,
             vars: BTreeMap::new(),
             overflow: Overflow::Visible,
             visibility: Visibility::Visible,
@@ -423,6 +425,7 @@ pub enum Decl {
     ZIndex(i32),
     BoxShadow(Option<BoxShadow>),
     Transform(Fx, Fx),
+    TransitionMs(u32),
     CustomProp(String, String),
     PendingVar(String, String),
     Overflow(Overflow),
@@ -1065,6 +1068,7 @@ fn is_supported_css_prop(p: &str) -> bool {
             | "border-radius"
             | "box-shadow"
             | "transform"
+            | "transition"
             | "cursor"
             | "font-family"
             | "font-size"
@@ -1158,6 +1162,25 @@ fn parse_transform(val: &str) -> Option<(Fx, Fx)> {
         .and_then(|s| s.strip_suffix(')'))
     {
         return Some((Fx::ZERO, Fx::parse_px(inner)?));
+    }
+    None
+}
+
+fn parse_transition_ms(val: &str) -> Option<u32> {
+    let v = val.trim();
+    if v == "none" {
+        return Some(0);
+    }
+    for tok in v.split_whitespace() {
+        if let Some(ms) = tok.strip_suffix("ms") {
+            return ms.parse::<f32>().ok().map(|f| f.max(0.0).round() as u32);
+        }
+        if let Some(sec) = tok.strip_suffix('s') {
+            return sec
+                .parse::<f32>()
+                .ok()
+                .map(|f| (f * 1000.0).max(0.0).round() as u32);
+        }
     }
     None
 }
@@ -1532,6 +1555,10 @@ fn parse_declaration(
             let (tx, ty) = parse_transform(val).ok_or_else(bad_val)?;
             out.push(Decl::Transform(tx, ty));
         }
+        "transition" => {
+            let ms = parse_transition_ms(val).ok_or_else(bad_val)?;
+            out.push(Decl::TransitionMs(ms));
+        }
         "justify-content" => {
             let j = match val {
                 "flex-start" => JustifyContent::FlexStart,
@@ -1879,6 +1906,7 @@ fn apply_decl(style: &mut ComputedStyle, decl: &Decl) {
             style.translate_x = *tx;
             style.translate_y = *ty;
         }
+        Decl::TransitionMs(ms) => style.transition_ms = *ms,
         Decl::CustomProp(k, v) => {
             style.vars.insert(k.clone(), v.clone());
         }

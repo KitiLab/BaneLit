@@ -220,7 +220,9 @@ fn layout_node(
 
     let is_replaced = matches!(label.as_str(), "img" | "svg" | "canvas");
     let is_check_or_radio = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && matches!(el.attrs.get("type").map(String::as_str), Some("checkbox" | "radio")));
-    let is_select = label == "select";
+    let is_range = matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("range"));
+    let is_select = label == "select"
+        || matches!(&doc.node(node_id).kind, NodeKind::Element(el) if el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("file"));
 
     let padding = style.padding;
     let border = style.border_width;
@@ -243,6 +245,8 @@ fn layout_node(
                 Some(w + style.h_pad_border())
             } else if is_check_or_radio {
                 Some(Fx::from_int(16) + style.h_pad_border())
+            } else if is_range {
+                Some(Fx::from_int(120) + style.h_pad_border())
             } else if is_select {
                 Some(Fx::from_int(140) + style.h_pad_border())
             } else if style.display == Display::InlineBlock {
@@ -304,6 +308,8 @@ fn layout_node(
                 Some(h + style.v_pad_border())
             } else if is_check_or_radio {
                 Some(Fx::from_int(16) + style.v_pad_border())
+            } else if is_range {
+                Some(Fx::from_int(20) + style.v_pad_border())
             } else if is_select {
                 Some(Fx::from_int(28) + style.v_pad_border())
             } else {
@@ -473,7 +479,14 @@ fn to_border_box_h_style(h: Fx, style: &ComputedStyle) -> Fx {
 fn is_inline_node(doc: &Document, styles: &[ComputedStyle], id: NodeId) -> bool {
     match &doc.node(id).kind {
         NodeKind::Text(_) => true,
-        NodeKind::Element(_) => styles[id.0].display == Display::Inline,
+        NodeKind::Element(el) => {
+            styles[id.0].display == Display::Inline
+                && !(el.tag == "input"
+                    && matches!(
+                        el.attrs.get("type").map(String::as_str),
+                        Some("range" | "file")
+                    ))
+        }
         NodeKind::Document => false,
     }
 }

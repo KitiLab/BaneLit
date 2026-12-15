@@ -924,6 +924,8 @@ impl BaneLitApp {
                                 match el.attrs.get("type").map(String::as_str) {
                                     Some("checkbox") => Some(0u8),
                                     Some("radio") => Some(1u8),
+                                    Some("range") => Some(3u8),
+                                    Some("file") => Some(4u8),
                                     _ => None,
                                 }
                             } else if el.tag == "select" {
@@ -942,6 +944,44 @@ impl BaneLitApp {
                         }
                         self.dirty_paint = true;
                         let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                    } else if control_kind == Some(3) {
+                        if let Some(root) = &self.layout
+                            && let Some(b) = find_layout_box(root, nid)
+                        {
+                            let min = self
+                                .state
+                                .doc
+                                .get_attribute(nid, "min")
+                                .and_then(|s| s.parse::<f32>().ok())
+                                .unwrap_or(0.0);
+                            let max = self
+                                .state
+                                .doc
+                                .get_attribute(nid, "max")
+                                .and_then(|s| s.parse::<f32>().ok())
+                                .unwrap_or(100.0);
+                            let bx = b.content_x().to_int_round();
+                            let bw = b.content_width().to_int_round().max(1);
+                            let t = ((lx - bx) as f32 / bw as f32).clamp(0.0, 1.0);
+                            let new_val = (min + (max - min) * t).round() as i64;
+                            self.state
+                                .doc
+                                .set_attribute(nid, "value", &new_val.to_string());
+                            self.dirty_paint = true;
+                            let _ = self.js.dispatch_event(nid, "input", &mut self.state);
+                            let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                        }
+                    } else if control_kind == Some(4) {
+                        use banelit_core::permissions::{Permission, PermissionDecision};
+                        if self.state.permissions.check(Permission::Filesystem)
+                            == PermissionDecision::Allow
+                            && let Ok(Some(picked)) =
+                                self.state.host.open_file_dialog("Choose file")
+                        {
+                            self.state.doc.set_attribute(nid, "value", &picked);
+                            self.dirty_paint = true;
+                            let _ = self.js.dispatch_event(nid, "change", &mut self.state);
+                        }
                     } else if control_kind == Some(1) {
                         let group = self
                             .state
@@ -1263,6 +1303,10 @@ impl BaneLitApp {
                         .js
                         .dispatch_window_event("filedrop", &detail, &mut self.state);
                 }
+            }
+            UiEvent::Shortcut { combo } => {
+                let _ = self.js.dispatch_shortcut(&combo, &mut self.state);
+                self.dirty_paint = true;
             }
         }
         self.relayout_if_needed();

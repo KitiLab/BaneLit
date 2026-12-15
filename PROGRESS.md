@@ -1,9 +1,14 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 17 Complete (Step 9 Hardening; Batches 5–17 complete, remaining manual checks in docs/human-checks.md)
+Batch 18 Complete (`input[type="range"]`, `input[type="file"]`, CSS `transition`, `app.registerShortcut`; Batches 5–18 complete, remaining manual checks in docs/human-checks.md)
 
 ## Done
+- **Batch 18 (Form Controls, Transitions & Shortcuts)**:
+  - `<input type="range">` slider (layout, raster track+thumb, click-to-set value + `input`/`change` events) and `<input type="file">` (permissioned `open_file_dialog`, sets `value` + `change`).
+  - CSS `transition` parsing (`transition_ms` on `ComputedStyle`).
+  - `app.registerShortcut(combo, fn)` (`UiEvent::Shortcut` wired from `winit` `cmd/ctrl + key` -> `dispatch_shortcut`).
+  - Layout fix: `input[type="range"]` and `input[type="file"]` are no longer swallowed as empty inline runs.
 - **Batch 17 (Hardening & Security Audit)**:
   - Added `hardening_all_new_host_apis_enforce_permissions_and_bounds` in `crates/banelit-script/src/lib.rs` covering `Worker`, `WebSocket`, `app.notify`, `app.openExternal`, `app.setAutoStart`, and `PluginRegistry`.
   - Updated `docs/security-review.md` (Batches 5–16 surface) and `docs/human-checks.md` (manual Windows/Linux dialogs, notifications, `.dmg`/`.deb` installer checks).
