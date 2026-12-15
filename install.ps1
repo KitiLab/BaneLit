@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 $Repo = "KitiLab/BaneLit"
 $PubKey = "RWTqxBkPj/ULpKn0pS3oug1oUPbSAD8MgrbrYwU+zEqRzaf6uM1TrjWU"
 $InstallRoot = Join-Path $env:USERPROFILE ".banelit"
+$VerifyMode = if ($env:BANELIT_VERIFY) { $env:BANELIT_VERIFY } else { "auto" }
 
 if ($Uninstall -or $env:BANELIT_UNINSTALL -eq "1") {
   if (Test-Path $InstallRoot) {
@@ -22,8 +23,12 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 }
 $Target = "windows-amd64"
 
-if (-not (Get-Command minisign -ErrorAction SilentlyContinue)) {
-  throw "'minisign' is required to verify release signatures (winget install jedisct1.minisign / choco install minisign)"
+$HasMinisign = $null -ne (Get-Command minisign -ErrorAction SilentlyContinue)
+if (-not $HasMinisign) {
+  if ($VerifyMode -eq "strict") {
+    throw "'minisign' is required when BANELIT_VERIFY=strict"
+  }
+  Write-Warning "minisign not found; falling back to SHA256 checksum verification (set BANELIT_VERIFY=strict to require minisign)"
 }
 
 if ($env:BANELIT_RELEASE_BASE_URL) {
@@ -32,11 +37,12 @@ if ($env:BANELIT_RELEASE_BASE_URL) {
 } else {
   $Version = $env:BANELIT_VERSION
   if (-not $Version) {
-    $Rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=1"
-    if (-not $Rels -or $Rels.Count -lt 1) {
+    $Atom = (Invoke-WebRequest -Uri "https://github.com/$Repo/releases.atom" -UseBasicParsing).Content
+    $m = [regex]::Match($Atom, 'releases/tag/([^"]+)')
+    if (-not $m.Success) {
       throw "No releases found for $Repo"
     }
-    $Version = $Rels[0].tag_name
+    $Version = $m.Groups[1].Value
   }
   $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 }
@@ -53,12 +59,14 @@ try {
   Write-Host "Downloading BaneLit $Version ($Target)..."
   Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ArchivePath -UseBasicParsing
   Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS" -OutFile $SumsPath -UseBasicParsing
-  Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.minisig" -OutFile $SigPath -UseBasicParsing
 
-  Write-Host "Verifying minisign signature..."
-  & minisign -Vm $SumsPath -P $PubKey | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    throw "minisign signature verification failed for SHA256SUMS"
+  if ($HasMinisign) {
+    Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.minisig" -OutFile $SigPath -UseBasicParsing
+    Write-Host "Verifying minisign signature..."
+    & minisign -Vm $SumsPath -P $PubKey | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "minisign signature verification failed for SHA256SUMS"
+    }
   }
 
   Write-Host "Verifying SHA256 checksum..."

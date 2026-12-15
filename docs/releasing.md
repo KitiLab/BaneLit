@@ -33,3 +33,10 @@ Releases sign `SHA256SUMS` with **minisign**:
   ```
 - Pin a version with `BANELIT_VERSION=v0.9.0-beta.1`.
 - Uninstall with `banelit uninstall`, `sh install.sh --uninstall`, or `.\install.ps1 -Uninstall`.
+
+### Installer Environment Variables
+
+- `BANELIT_VERSION`: install a specific tag (default: latest release/prerelease from `releases.atom`, without GitHub API rate limits).
+- `BANELIT_VERIFY`: set to `strict` to require `minisign` signature verification (default `auto` verifies `SHA256SUMS.minisig` when `minisign` is installed and falls back to HTTPS `SHA256SUMS` verification with a warning when `minisign` is missing).
+- `BANELIT_UNINSTALL=1`: remove `~/.banelit`.
+- `BANELIT_RELEASE_BASE_URL`: override release download base URL (for mirrors or offline testing).
