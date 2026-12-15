@@ -133,16 +133,16 @@ flowchart LR
 ## Benchmarks (Notes App, macOS)
 
 - **Machine**: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz, macOS 26.7.3 (`x86_64`), `1280x720` `.app` bundles.
-- **Versions**: BaneLit `1.0.0-rc.1` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
+- **Versions**: BaneLit `0.9.0-beta.1` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
 - **Method**: Release builds, 10 runs in alternating order, external `Popen` to `NOTES_VISIBLE` after first painted frame, `footprint` summed across all spawned processes ([bench/REPORT.md](bench/REPORT.md)).
 
 | Metric | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app Bundle Size** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **First Launch (Run 1)** | **319.38 ms** | 1038.24 ms | 844.20 ms |
-| **Repeat Launch (Runs 2–10 median)** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
-| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
-| **Idle CPU (5s settled)** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
+| **.app Bundle Size** | **3.57 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **729.34 ms** | 2167.33 ms | 1635.42 ms |
+| **Repeat Launch (Runs 2–10 median)** | **661.30 ms** `[620.71..744.96]` | 1297.17 ms `[1233.46..1589.60]` | 1320.08 ms `[1247.28..1397.36]` |
+| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..26.0]` | 57.3 MB `[54.4..66.7]` | 96.0 MB `[96.0..97.0]` |
+| **Idle CPU (5s settled)** | **0.00%** `[0.00..0.00]` | 0.40% `[0.20..0.80]` | 0.10% `[0.00..0.40]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
@@ -151,7 +151,7 @@ flowchart LR
 
 ### Limits of These Benchmarks
 - Single Intel Mac only; ARM64 Macs, Linux, and Windows are not yet measured.
-- `BaneLitNotes.app` repeat cold start (`301.05 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
+- `BaneLitNotes.app` repeat cold start (`661.30 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
 - `TauriNotes.app` omitted `.icns` (`4.01 MB` binary + `Info.plist`).
 - BaneLit ran 10,000-row virtualized scroll at `p99 = 2.33 ms` (`dom_nodes=65`, `laid_out_boxes=31`, `painted_rows=30`) via `banelit bench-rows 10000`.
 
@@ -170,8 +170,8 @@ flowchart LR
 
 | Runtime | Renderer | Bundle Size | Memory (Notes) | Cross-OS Pixel Identity | License |
 |---|---|---:|---:|---|---|
-| **BaneLit** | Own integer Rust rasterizer | **3.22 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
-| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 60.8 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
+| **BaneLit** | Own integer Rust rasterizer | **3.57 MB** | **25.0 MB** | Verified in CI (headless 1x/2x PNGs) | MIT OR Apache-2.0 |
+| **Tauri v2** | OS WebView (`WKWebView`/WebView2/WebKitGTK) | 4.01 MB | 57.3 MB | No (OS WebView differences) | MIT OR Apache-2.0 |
 | **Electron** | Bundled Chromium + Node.js | 248.74 MB | 96.0 MB | High (Chromium) | MIT |
 | **Sciter** | Own C++ engine | ~5–10 MB | ~20–40 MB | High | Proprietary / Commercial |
 | **Blitz** | `stylo` + `taffy` + `vello`/`anyrender` | Varies | Varies | Depends on backend | MIT OR Apache-2.0 |
