@@ -30,14 +30,14 @@ jobs:
             archive: tar.gz
           - target: linux-amd64
             os: ubuntu-latest
-            rust_target: x86_64-unknown-linux-gnu
+            rust_target: x86_64-unknown-linux-musl
             goos: linux
             goarch: amd64
             ext: ""
             archive: tar.gz
           - target: linux-arm64
             os: ubuntu-24.04-arm
-            rust_target: aarch64-unknown-linux-gnu
+            rust_target: aarch64-unknown-linux-musl
             goos: linux
             goarch: arm64
             ext: ""
@@ -62,7 +62,7 @@ jobs:
 
       - name: Install Linux dependencies
         if: matrix.goos == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+        run: sudo apt-get update && sudo apt-get install -y musl-tools libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - name: Build runtime (${{ matrix.target }})
         run: cargo build --release -p banelit-cli --target ${{ matrix.rust_target }}
@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           cd tools
-          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -ldflags "-s -w -X main.cliVersion=${GITHUB_REF_NAME}" -o ../banelit-${{ matrix.target }}${{ matrix.ext }} ./cmd/banelit
+          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -ldflags "-s -w -X main.cliVersion=${GITHUB_REF_NAME}" -o ../banelit-${{ matrix.target }}${{ matrix.ext }} ./cmd/banelit
 
       - name: Package release archive (${{ matrix.target }})
         shell: bash
