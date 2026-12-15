@@ -77,24 +77,29 @@ func TestPackageBundlesPerOS(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		osName string
+		target string
 		expect string
 	}{
-		{"darwin", "Demo.app/Contents/Info.plist"},
-		{"linux", "Demo-linux.tar.gz"},
-		{"windows", "Demo-windows.zip"},
+		{"darwin", "darwin-arm64", "Demo-darwin-arm64.app/Contents/Info.plist"},
+		{"linux", "linux-arm64", "Demo-linux-arm64.tar.gz"},
+		{"windows", "windows-amd64", "Demo-windows-amd64.zip"},
 	} {
-		if _, err := packageBundle(tc.osName, "Demo", []byte("BIN"), dir); err != nil {
-			t.Fatalf("packageBundle(%s): %v", tc.osName, err)
+		if _, err := packageBundle(tc.osName, tc.target, "Demo", []byte("BIN"), dir); err != nil {
+			t.Fatalf("packageBundle(%s): %v", tc.target, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, tc.expect)); err != nil {
 			t.Fatalf("missing %s: %v", tc.expect, err)
 		}
+		// Second call with same target must fail instead of overwriting
+		if _, err := packageBundle(tc.osName, tc.target, "Demo", []byte("BIN"), dir); err == nil {
+			t.Fatalf("expected overwrite error for %s", tc.target)
+		}
 	}
-	icns, err := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Resources/icon.icns"))
+	icns, err := os.ReadFile(filepath.Join(dir, "Demo-darwin-arm64.app/Contents/Resources/icon.icns"))
 	if err != nil || string(icns[:4]) != "icns" {
-		t.Fatalf("expected valid icon.icns in Demo.app, err=%v", err)
+		t.Fatalf("expected valid icon.icns in Demo-darwin-arm64.app, err=%v", err)
 	}
-	plist, _ := os.ReadFile(filepath.Join(dir, "Demo.app/Contents/Info.plist"))
+	plist, _ := os.ReadFile(filepath.Join(dir, "Demo-darwin-arm64.app/Contents/Info.plist"))
 	if !strings.Contains(string(plist), "<key>CFBundleIconFile</key><string>icon</string>") {
 		t.Fatalf("expected CFBundleIconFile in Info.plist")
 	}
@@ -118,9 +123,12 @@ func TestInlineLocalStylesheets(t *testing.T) {
 
 func TestPackageDebArchive(t *testing.T) {
 	dir := t.TempDir()
-	deb, err := buildDEB("MyApp", []byte("ELF_BIN"), dir)
+	deb, err := buildDEB("linux-amd64", "MyApp", []byte("ELF_BIN"), dir)
 	if err != nil {
 		t.Fatalf("buildDEB failed: %v", err)
+	}
+	if _, err := buildDEB("linux-amd64", "MyApp", []byte("ELF_BIN"), dir); err == nil {
+		t.Fatal("expected buildDEB overwrite collision error")
 	}
 	raw, err := os.ReadFile(deb)
 	if err != nil {
