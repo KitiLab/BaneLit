@@ -1,9 +1,13 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 15 Complete (Step 7 Media: `<canvas>` 2D + CSS `transform: translate(...)`)
+Batch 16 Complete (Step 8 DevTools: multi-file hot reload, inspect --json profiler/console, sandboxed Rust plugin API)
 
 ## Done
+- **Batch 16 (DevTools & Sandboxed Plugins)**:
+  - `banelit dev` multi-file hot reload across `.html`/`.css`/`.js`/`.jsx`/`.mjs`.
+  - `BaneLitApp::inspect_json()` + `banelit inspect --json` (DOM count, styles, JS heap objects, captured `console_logs`).
+  - `banelit_core::plugin::{BaneLitPlugin, PluginRegistry}` + JS `app.callPlugin(name, op, arg)` gated by `PermissionPolicy`.
 - **Batch 15 (Media: `<canvas>` 2D + CSS `transform`)**:
   - `<canvas>` 2D (`getContext("2d")`: `fillRect`, `strokeRect`, `clearRect`, `beginPath`, `moveTo`, `lineTo`, `arc`, `fill`, `stroke`) rendered to `Framebuffer`.
   - CSS `transform` (`none`, `translate(x, y)`, `translateX(x)`, `translateY(y)`).

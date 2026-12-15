@@ -1515,6 +1515,36 @@ impl BaneLitApp {
             self.walk_focusables(c, out);
         }
     }
+
+    /// Returns a JSON snapshot of live DOM count, JS heap objects, and captured console logs for DevTools.
+    pub fn inspect_json(&self) -> String {
+        let js_objs = self
+            .js
+            .as_any()
+            .downcast_ref::<banelit_script::QuickJsEngine>()
+            .map(|q| q.memory_usage().obj_count)
+            .unwrap_or(0);
+        let logs: Vec<String> = self
+            .state
+            .console_logs
+            .iter()
+            .map(|s| {
+                format!(
+                    "\"{}\"",
+                    s.replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('\n', "\\n")
+                )
+            })
+            .collect();
+        format!(
+            "{{\"live_nodes\":{},\"styles\":{},\"js_objects\":{},\"console_logs\":[{}]}}",
+            self.state.doc.live_node_count(),
+            self.styles.len(),
+            js_objs,
+            logs.join(",")
+        )
+    }
 }
 
 fn find_layout_box(b: &LayoutBox, target: NodeId) -> Option<&LayoutBox> {

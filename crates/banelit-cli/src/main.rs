@@ -305,10 +305,28 @@ fn cmd_inspect(args: &[String]) {
     let Some(path) = args.first() else {
         usage();
     };
+    let json_mode = args.iter().any(|a| a == "--json");
     let src = fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("error reading {path}: {e}");
         process::exit(1);
     });
+    if json_mode {
+        let storage = std::env::temp_dir().join("banelit_inspect.storage.tsv");
+        let app = BaneLitApp::from_html(
+            path,
+            &src,
+            storage,
+            1280,
+            720,
+            Box::new(NativeHost::default()),
+        )
+        .unwrap_or_else(|d| {
+            eprint!("{}", d.format_with_source(&src));
+            process::exit(1);
+        });
+        println!("{}", app.inspect_json());
+        return;
+    }
     let doc = parse_html(path, &src).unwrap_or_else(|d| {
         eprint!("{}", d.format_with_source(&src));
         process::exit(1);

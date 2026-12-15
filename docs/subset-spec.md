@@ -66,4 +66,5 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `app.getLaunchUrl()` (returns deep-link URL passed via launch args, if any)
 - `window` `"filedrop"` event (`{ type: "filedrop", path }`, gated by `filesystem` permission)
 - `banelit package`: macOS `.app` / `.dmg`, Linux `.tar.gz` / `.deb`, Windows `.zip` (with `icon.icns` / `icon.png` / `icon.ico`)
+- Developer tools: `banelit dev` (hot reload across `.html`/`.css`/`.js`/`.jsx`/`.mjs`), `banelit inspect --json` (DOM, computed styles, layout, JS heap, frame profile, console logs), and sandboxed `BaneLitPlugin` API (`app.callPlugin(name, op, arg)` gated by `PermissionPolicy`)
 - `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (unsupported; permission-gated and returns `"unsupported"`)

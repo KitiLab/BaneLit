@@ -46,6 +46,8 @@ pub struct ScriptState {
     pub pending_fetches: Vec<(usize, Receiver<Result<String, String>>)>,
     pub workers: Vec<Option<WorkerHandle>>,
     pub websockets: Vec<Option<ws::WsHandle>>,
+    pub plugins: banelit_core::plugin::PluginRegistry,
+    pub console_logs: Vec<String>,
     pub freed_nodes: Vec<usize>,
 }
 
@@ -65,6 +67,8 @@ impl ScriptState {
             pending_fetches: Vec::new(),
             workers: Vec::new(),
             websockets: Vec::new(),
+            plugins: banelit_core::plugin::PluginRegistry::default(),
+            console_logs: Vec::new(),
             freed_nodes: Vec::new(),
         }
     }
@@ -288,7 +292,10 @@ impl QuickJsEngine {
             g.set(
                 "__bl_log",
                 Function::new(ctx.clone(), |msg: String| {
-                    with_state(|st| st.host.log(&msg));
+                    with_state(|st| {
+                        st.console_logs.push(msg.clone());
+                        st.host.log(&msg);
+                    });
                 })?,
             )?;
             g.set(
@@ -1133,6 +1140,21 @@ impl QuickJsEngine {
                     }
                     set_os_autostart(&clean, enabled)
                 })?,
+            )?;
+            g.set(
+                "__bl_app_call_plugin",
+                Function::new(
+                    ctx.clone(),
+                    |name: String, op: String, arg: String| -> String {
+                        with_state(|st| {
+                            let perms = st.permissions.clone();
+                            match st.plugins.call(&name, &op, &arg, &perms) {
+                                Ok(v) => format!("OK:{v}"),
+                                Err(e) => format!("ERR:{e}"),
+                            }
+                        })
+                    },
+                )?,
             )?;
             g.set(
                 "__bl_canvas_init",
@@ -2394,7 +2416,12 @@ const app = {
   openExternal(url) { return __bl_app_open_external(String(url)); },
   acquireSingleInstance(name) { return __bl_app_single_instance(String(name)); },
   getLaunchUrl() { return __bl_app_launch_url(); },
-  setAutoStart(name, enabled) { return __bl_app_set_autostart(String(name), Boolean(enabled)); }
+  setAutoStart(name, enabled) { return __bl_app_set_autostart(String(name), Boolean(enabled)); },
+  callPlugin(name, op, arg) {
+    const r = __bl_app_call_plugin(String(name), String(op), String(arg ?? ""));
+    if (r.startsWith("OK:")) return { ok: true, result: r.slice(3) };
+    return { ok: false, error: r.slice(4) };
+  }
 };
 "##;
 
