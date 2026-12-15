@@ -59,6 +59,34 @@ jobs:
             .\install.ps1 -Uninstall
           }
 
+  linux-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release -p banelit-cli --target x86_64-unknown-linux-musl
+      - run: cd tools && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ../banelit-cli ./cmd/banelit
+      - name: Test musl binaries in Debian 11, Ubuntu 20.04, and Alpine
+        run: |
+          mkdir -p /tmp/musl-test/bin
+          cp banelit-cli /tmp/musl-test/bin/banelit
+          cp target/x86_64-unknown-linux-musl/release/banelit /tmp/musl-test/bin/banelit-runtime
+          for img in debian:11 ubuntu:20.04 alpine:latest; do
+            echo "=== Testing in $img ==="
+            docker run --rm -v /tmp/musl-test/bin:/opt/banelit:ro -v "$PWD/tests/golden:/work:ro" "$img" sh -c '
+              /opt/banelit/banelit --version
+              /opt/banelit/banelit-runtime --version
+              /opt/banelit/banelit-runtime render /work/01_card.html -o /tmp/out.png
+              test -s /tmp/out.png
+            '
+          done
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
