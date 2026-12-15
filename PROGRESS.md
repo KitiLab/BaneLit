@@ -1,9 +1,12 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 16 Complete (Step 8 DevTools: multi-file hot reload, inspect --json profiler/console, sandboxed Rust plugin API)
+Batch 17 Complete (Step 9 Hardening; Batches 5–17 complete, remaining manual checks in docs/human-checks.md)
 
 ## Done
+- **Batch 17 (Hardening & Security Audit)**:
+  - Added `hardening_all_new_host_apis_enforce_permissions_and_bounds` in `crates/banelit-script/src/lib.rs` covering `Worker`, `WebSocket`, `app.notify`, `app.openExternal`, `app.setAutoStart`, and `PluginRegistry`.
+  - Updated `docs/security-review.md` (Batches 5–16 surface) and `docs/human-checks.md` (manual Windows/Linux dialogs, notifications, `.dmg`/`.deb` installer checks).
 - **Batch 16 (DevTools & Sandboxed Plugins)**:
   - `banelit dev` multi-file hot reload across `.html`/`.css`/`.js`/`.jsx`/`.mjs`.
   - `BaneLitApp::inspect_json()` + `banelit inspect --json` (DOM count, styles, JS heap objects, captured `console_logs`).
