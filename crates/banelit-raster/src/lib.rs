@@ -11,8 +11,9 @@ use banelit_diag::Result;
 use banelit_layout::layout_document;
 
 pub use display_list::{
-    DisplayItem, DisplayList, build_display_list, build_display_list_scaled,
-    build_display_list_with_doc, build_display_list_with_scroll, rasterize,
+    DisplayItem, DisplayList, build_display_list, build_display_list_for_shell,
+    build_display_list_scaled, build_display_list_with_doc, build_display_list_with_scroll,
+    rasterize,
 };
 pub use framebuffer::{ClipRect, Framebuffer};
 pub use glyph::{EmbeddedFont, RasterizedGlyph};

@@ -11,7 +11,7 @@ use banelit_core::html::parse_html;
 use banelit_diag::Result;
 use banelit_layout::{LayoutBox, layout_document};
 use banelit_raster::{
-    DisplayItem, EmbeddedFont, Framebuffer, build_display_list_with_doc, rasterize,
+    DisplayItem, EmbeddedFont, Framebuffer, build_display_list_for_shell, rasterize,
 };
 use banelit_script::{JsEngine, QuickJsEngine, ScriptState};
 
@@ -342,6 +342,26 @@ impl BaneLitApp {
         self.scroll_y = self.scroll_y.clamp(0, max_scroll);
     }
 
+    pub fn document_title(&self) -> Option<String> {
+        let tid = self
+            .state
+            .doc
+            .find_first_tag(self.state.doc.root, "title")?;
+        let t: String = self
+            .state
+            .doc
+            .node(tid)
+            .children
+            .iter()
+            .filter_map(|&cid| match &self.state.doc.node(cid).kind {
+                NodeKind::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        let trimmed = t.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+
     pub fn render_if_needed(&mut self) -> bool {
         self.relayout_if_needed();
         if !self.dirty_paint {
@@ -357,7 +377,7 @@ impl BaneLitApp {
         }
         if let Some(root) = self.layout.take() {
             let paint_scrolls = self.paint_scroll_map();
-            let mut dl = build_display_list_with_doc(
+            let mut dl = build_display_list_for_shell(
                 &self.state.doc,
                 &self.styles,
                 &root,
