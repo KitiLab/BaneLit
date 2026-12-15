@@ -5,6 +5,7 @@ pub mod fx;
 pub mod host;
 pub mod html;
 pub mod permissions;
+pub mod plugin;
 
 pub use css::{ComputedStyle, Display, FlexDirection, Stylesheet, cascade, parse_css};
 pub use dom::{Document, NodeId, NodeKind};

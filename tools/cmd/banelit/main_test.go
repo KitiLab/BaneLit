@@ -127,3 +127,12 @@ func TestPackageDebArchive(t *testing.T) {
 		t.Fatalf("invalid .deb archive structure")
 	}
 }
+
+func TestDirMaxModTime(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "App.jsx"), []byte("export default 1;"), 0o644)
+	mt, err := dirMaxModTime(dir)
+	if err != nil || mt.IsZero() {
+		t.Fatalf("expected non-zero modtime for App.jsx, got %v err=%v", mt, err)
+	}
+}

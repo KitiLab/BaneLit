@@ -167,12 +167,12 @@ func cmdDev(args []string) error {
 	if _, err := os.Stat(appPath); err != nil && !filepath.IsAbs(appPath) {
 		appPath = filepath.Join(repoRoot(), appPath)
 	}
+	appDir := filepath.Dir(appPath)
 	for {
-		info, err := os.Stat(appPath)
+		lastMod, err := dirMaxModTime(appDir)
 		if err != nil {
 			return err
 		}
-		lastMod := info.ModTime()
 		cmd := exec.Command("cargo", "run", "-p", "banelit-cli", "--", "run", appPath)
 		cmd.Dir = repoRoot()
 		cmd.Stdout = os.Stdout
@@ -189,7 +189,7 @@ func cmdDev(args []string) error {
 			case err := <-done:
 				return err
 			case <-time.After(500 * time.Millisecond):
-				if cur, err := os.Stat(appPath); err == nil && cur.ModTime().After(lastMod) {
+				if cur, err := dirMaxModTime(appDir); err == nil && cur.After(lastMod) {
 					_ = cmd.Process.Kill()
 					<-done
 					reloaded = true
@@ -257,6 +257,24 @@ func buildBundledBytes(appPath string) ([]byte, error) {
 	out = append(out, modsBuf...)
 	out = append(out, footer[:]...)
 	return out, nil
+}
+
+func dirMaxModTime(dir string) (time.Time, error) {
+	var latest time.Time
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		if ext != ".html" && ext != ".css" && ext != ".js" && ext != ".jsx" && ext != ".mjs" {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+		return nil
+	})
+	return latest, err
 }
 
 func cmdBuild(args []string) error {

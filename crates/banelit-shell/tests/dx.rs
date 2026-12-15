@@ -628,3 +628,28 @@ fn canvas_2d_and_css_transform_render_pixels() {
     assert_eq!(&app.fb.pixels[i_out..i_out + 4], &[255, 255, 255, 255]);
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn devtools_inspect_json_and_console_logs_work() {
+    let html = r#"<!DOCTYPE html>
+<html><body>
+  <div id="a">hello</div>
+  <script>console.log("booted", 123);</script>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_devtools_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let app = BaneLitApp::from_html(
+        "dev.html",
+        html,
+        storage.clone(),
+        400,
+        200,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let json = app.inspect_json();
+    assert!(json.contains("\"live_nodes\":"));
+    assert!(json.contains("\"js_objects\":"));
+    assert!(json.contains("\"booted 123\""));
+    let _ = std::fs::remove_file(&storage);
+}
