@@ -397,6 +397,93 @@ fn emit_box(
                 color: apply_opacity(Color::rgba(100, 116, 139, 255), opacity),
                 rtl: false,
             });
+        } else if el.tag == "textarea"
+            || (el.tag == "input"
+                && !matches!(
+                    el.attrs.get("type").map(String::as_str),
+                    Some("range" | "checkbox" | "radio" | "file")
+                ))
+        {
+            let bw = scale_px(Fx::ONE, scale).max(1);
+            let rad = scale_px(Fx::from_int(4), scale);
+            if style.is_none_or(|s| s.background_color.a == 0) {
+                dl.items.push(DisplayItem::FillRect {
+                    x: dx,
+                    y: dy,
+                    w: dw,
+                    h: dh,
+                    color: apply_opacity(Color::rgba(255, 255, 255, 255), opacity),
+                    radius: rad,
+                });
+            }
+            if style.is_none_or(|s| s.border_width.top == Fx::ZERO) {
+                dl.items.push(DisplayItem::StrokeBorder {
+                    x: dx,
+                    y: dy,
+                    w: dw,
+                    h: dh,
+                    widths: Edges::all(bw),
+                    color: apply_opacity(Color::rgba(148, 163, 184, 255), opacity),
+                });
+            }
+            let raw_val = el.attrs.get("value").cloned().unwrap_or_else(|| {
+                if el.tag == "textarea" {
+                    d.node(nid)
+                        .children
+                        .iter()
+                        .filter_map(|&cid| match &d.node(cid).kind {
+                            NodeKind::Text(t) => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>()
+                } else {
+                    String::new()
+                }
+            });
+            let is_pw =
+                el.tag == "input" && el.attrs.get("type").map(String::as_str) == Some("password");
+            let (shown, is_placeholder) = if !raw_val.is_empty() {
+                if is_pw {
+                    ("•".repeat(raw_val.chars().count()), false)
+                } else {
+                    (raw_val, false)
+                }
+            } else if let Some(ph) = el.attrs.get("placeholder") {
+                (ph.clone(), true)
+            } else {
+                (String::new(), false)
+            };
+            if !shown.is_empty() {
+                let fs = style
+                    .map(|s| s.font_size)
+                    .unwrap_or_else(|| Fx::from_int(14));
+                let fs_scaled = if scale == Fx::ONE {
+                    fs
+                } else {
+                    fs.mul_fx(scale)
+                };
+                let text_col = if is_placeholder {
+                    Color::rgba(148, 163, 184, 255)
+                } else {
+                    style
+                        .map(|s| s.color)
+                        .unwrap_or_else(|| Color::rgba(15, 23, 42, 255))
+                };
+                let pad_x = scale_px(Fx::from_int(6), scale);
+                let pad_y = if el.tag == "textarea" {
+                    scale_px(Fx::from_int(6), scale)
+                } else {
+                    ((dh - fs_scaled.to_int_round()) / 2).max(2)
+                };
+                dl.items.push(DisplayItem::DrawText {
+                    x: dx + pad_x,
+                    y: dy + pad_y,
+                    text: shown,
+                    font_size: fs_scaled,
+                    color: apply_opacity(text_col, opacity),
+                    rtl: false,
+                });
+            }
         } else if el.tag == "svg" {
             let scene = extract_svg_scene(
                 d,
