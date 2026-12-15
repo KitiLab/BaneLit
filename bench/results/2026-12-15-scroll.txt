@@ -1,0 +1,4 @@
+bench-rows (10000 total rows): dom_nodes=65 laid_out_boxes=31 painted_rows=30
+first_load: total=13.82ms (parse=0.19ms cascade=0.04ms layout=8.31ms dl=0.02ms raster=5.21ms)
+scroll_p50: total=10.94ms (dom_update=0.01ms restyle=0.50ms layout=7.06ms dl=0.01ms raster=3.36ms)
+scroll_p99: total=11.74ms (dom_update=0.02ms restyle=0.88ms layout=7.20ms dl=0.01ms raster=3.63ms) [target < 16.7 ms]

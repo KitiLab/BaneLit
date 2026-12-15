@@ -78,20 +78,40 @@ flowchart LR
 
 ---
 
-## 벤치마크 (Notes 앱, macOS)
+## 벤치마크 (macOS, 클린 머신)
+
+### Notes 앱
 
 | 지표 | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app 번들 크기** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **첫 실행 (1회차)** | **319.38 ms** | 1038.24 ms | 844.20 ms |
-| **반복 실행 (2–10회차 중앙값)** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
-| **메모리 사용량 (전체 프로세스)** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
-| **유휴 CPU (5초 안정화)** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
+| **.app 번들 크기** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **첫 실행 (1회차)** | **380.63 ms** | 2115.39 ms | 819.80 ms |
+| **반복 실행 (2–10회차 중앙값)** | **292.82 ms** `[287.55..298.36]` | 686.04 ms `[666.80..700.48]` | 672.10 ms `[660.50..692.60]` |
+| **메모리 사용량 (전체 프로세스)** | **25.0 MB** `[25.0..25.0]` | 65.4 MB `[52.2..66.3]` | 96.0 MB `[95.0..96.0]` |
+| **유휴 CPU (30초)** | **0.03%** `[0.03..12.67]` | 0.17% `[0.13..1.30]` | 0.09% `[0.07..1.03]` |
+
+### Snippet Vault 앱
+
+| 지표 | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **.app 번들 크기** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **첫 실행 (1회차)** | **320.13 ms** | 857.33 ms | 661.95 ms |
+| **반복 실행 (2–10회차 중앙값)** | **318.39 ms** `[315.26..322.16]` | 696.35 ms `[688.12..701.65]` | 690.70 ms `[664.52..696.54]` |
+| **메모리 사용량 (전체 프로세스)** | **25.0 MB** `[25.0..25.0]` | 64.4 MB `[58.4..67.5]` | 101.0 MB `[100.0..101.0]` |
+| **유휴 CPU (30초)** | **0.03%** `[0.00..1.03]` | 0.17% `[0.10..0.17]` | 0.10% `[0.07..0.17]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
 ![Memory Footprint](bench/charts/footprint.svg)
 ![Idle CPU](bench/charts/idle_cpu.svg)
+![Snippet Vault Bundle Size](bench/charts/snippet_size.svg)
+![Snippet Vault Cold Start](bench/charts/snippet_cold_start.svg)
+![Snippet Vault Memory Footprint](bench/charts/snippet_footprint.svg)
+![Snippet Vault Idle CPU](bench/charts/snippet_idle_cpu.svg)
+
+### 측정 방법 및 한계
+- **단일 Intel Mac(`i5-10210U`, `x86_64`) 및 단일 OS 버전(`macOS 26.7.3`)**에서만 측정했으며 다른 머신과 직접 비교할 수 없습니다.
+- BaneLit `v0.9.0-beta.2`(`install.sh`), Tauri `2.13.1`, Electron `35.7.5`. 앱당 교차 순서 10회, 30초 유휴 CPU 측정, 원본 데이터 `bench/results/2026-12-15.csv` ([bench/REPORT.md](bench/REPORT.md)).
 
 ---
 

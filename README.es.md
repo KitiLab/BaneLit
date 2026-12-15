@@ -78,20 +78,40 @@ flowchart LR
 
 ---
 
-## Benchmarks (App Notes, macOS)
+## Benchmarks (macOS, Máquina Limpia)
+
+### App Notes
 
 | Métrica | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **Tamaño del paquete .app** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **Primer arranque (Ejecución 1)** | **319.38 ms** | 1038.24 ms | 844.20 ms |
-| **Arranque repetido (Mediana 2–10)** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
-| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
-| **CPU en reposo (5s estable)** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
+| **Tamaño del paquete .app** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **Primer arranque (Ejecución 1)** | **380.63 ms** | 2115.39 ms | 819.80 ms |
+| **Arranque repetido (Mediana 2–10)** | **292.82 ms** `[287.55..298.36]` | 686.04 ms `[666.80..700.48]` | 672.10 ms `[660.50..692.60]` |
+| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..25.0]` | 65.4 MB `[52.2..66.3]` | 96.0 MB `[95.0..96.0]` |
+| **CPU en reposo (30s)** | **0.03%** `[0.03..12.67]` | 0.17% `[0.13..1.30]` | 0.09% `[0.07..1.03]` |
+
+### Snippet Vault
+
+| Métrica | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **Tamaño del paquete .app** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **Primer arranque (Ejecución 1)** | **320.13 ms** | 857.33 ms | 661.95 ms |
+| **Arranque repetido (Mediana 2–10)** | **318.39 ms** `[315.26..322.16]` | 696.35 ms `[688.12..701.65]` | 690.70 ms `[664.52..696.54]` |
+| **Memoria (Todos los procesos)** | **25.0 MB** `[25.0..25.0]` | 64.4 MB `[58.4..67.5]` | 101.0 MB `[100.0..101.0]` |
+| **CPU en reposo (30s)** | **0.03%** `[0.00..1.03]` | 0.17% `[0.10..0.17]` | 0.10% `[0.07..0.17]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
 ![Memory Footprint](bench/charts/footprint.svg)
 ![Idle CPU](bench/charts/idle_cpu.svg)
+![Snippet Vault Bundle Size](bench/charts/snippet_size.svg)
+![Snippet Vault Cold Start](bench/charts/snippet_cold_start.svg)
+![Snippet Vault Memory Footprint](bench/charts/snippet_footprint.svg)
+![Snippet Vault Idle CPU](bench/charts/snippet_idle_cpu.svg)
+
+### Método y Límites
+- **Un solo Mac Intel (`i5-10210U`, `x86_64`) y una sola versión de OS (`macOS 26.7.3`)**: resultados no comparables con otras máquinas o sistemas.
+- BaneLit `v0.9.0-beta.2` (`install.sh`), Tauri `2.13.1`, Electron `35.7.5`; 10 ejecuciones alternadas por app, ventana idle de 30s, CSV `bench/results/2026-12-15.csv` ([bench/REPORT.md](bench/REPORT.md)).
 
 ---
 

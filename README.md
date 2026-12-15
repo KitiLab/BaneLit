@@ -130,30 +130,41 @@ flowchart LR
 
 ---
 
-## Benchmarks (Notes App, macOS)
+## Benchmarks (macOS, Clean Machine)
 
-- **Machine**: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz, macOS 26.7.3 (`x86_64`), `1280x720` `.app` bundles.
-- **Versions**: BaneLit `0.9.0-beta.1` (`rustc 1.100.1`), Tauri `2` (`WKWebView`), Electron `35.7.5` (`Chromium`).
-- **Method**: Release builds, 10 runs in alternating order, external `Popen` to `NOTES_VISIBLE` after first painted frame, `footprint` summed across all spawned processes ([bench/REPORT.md](bench/REPORT.md)).
+### Notes App
 
 | Metric | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app Bundle Size** | **3.57 MB** | 4.01 MB | 248.74 MB |
-| **First Launch (Run 1)** | **729.34 ms** | 2167.33 ms | 1635.42 ms |
-| **Repeat Launch (Runs 2–10 median)** | **661.30 ms** `[620.71..744.96]` | 1297.17 ms `[1233.46..1589.60]` | 1320.08 ms `[1247.28..1397.36]` |
-| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..26.0]` | 57.3 MB `[54.4..66.7]` | 96.0 MB `[96.0..97.0]` |
-| **Idle CPU (5s settled)** | **0.00%** `[0.00..0.00]` | 0.40% `[0.20..0.80]` | 0.10% `[0.00..0.40]` |
+| **.app Bundle Size** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **380.63 ms** | 2115.39 ms | 819.80 ms |
+| **Repeat Launch (Runs 2–10 median)** | **292.82 ms** `[287.55..298.36]` | 686.04 ms `[666.80..700.48]` | 672.10 ms `[660.50..692.60]` |
+| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..25.0]` | 65.4 MB `[52.2..66.3]` | 96.0 MB `[95.0..96.0]` |
+| **Idle CPU (30s window)** | **0.03%** `[0.03..12.67]` | 0.17% `[0.13..1.30]` | 0.09% `[0.07..1.03]` |
+
+### Snippet Vault
+
+| Metric | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **.app Bundle Size** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **First Launch (Run 1)** | **320.13 ms** | 857.33 ms | 661.95 ms |
+| **Repeat Launch (Runs 2–10 median)** | **318.39 ms** `[315.26..322.16]` | 696.35 ms `[688.12..701.65]` | 690.70 ms `[664.52..696.54]` |
+| **Memory Footprint (All Processes)** | **25.0 MB** `[25.0..25.0]` | 64.4 MB `[58.4..67.5]` | 101.0 MB `[100.0..101.0]` |
+| **Idle CPU (30s window)** | **0.03%** `[0.00..1.03]` | 0.17% `[0.10..0.17]` | 0.10% `[0.07..0.17]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
 ![Memory Footprint](bench/charts/footprint.svg)
 ![Idle CPU](bench/charts/idle_cpu.svg)
+![Snippet Vault Bundle Size](bench/charts/snippet_size.svg)
+![Snippet Vault Cold Start](bench/charts/snippet_cold_start.svg)
+![Snippet Vault Memory Footprint](bench/charts/snippet_footprint.svg)
+![Snippet Vault Idle CPU](bench/charts/snippet_idle_cpu.svg)
 
-### Limits of These Benchmarks
-- Single Intel Mac only; ARM64 Macs, Linux, and Windows are not yet measured.
-- `BaneLitNotes.app` repeat cold start (`661.30 ms`) is faster than Electron/Tauri here, but **exceeds our `< 100 ms` goal** due to macOS `winit` `EventLoop` + WindowServer startup.
-- `TauriNotes.app` omitted `.icns` (`4.01 MB` binary + `Info.plist`).
-- BaneLit ran 10,000-row virtualized scroll at `p99 = 2.33 ms` (`dom_nodes=65`, `laid_out_boxes=31`, `painted_rows=30`) via `banelit bench-rows 10000`.
+### Method and Limits
+- **Single Intel Mac (`i5-10210U`, `x86_64`), single OS version (`macOS 26.7.3`)**: results are not comparable to other machines or OSes.
+- Installed BaneLit `v0.9.0-beta.2` via public `install.sh`; Tauri `2.13.1`; Electron `35.7.5`.
+- 10 alternating runs per app, 30s idle CPU window, `bench/results/2026-12-15.csv` ([bench/REPORT.md](bench/REPORT.md)).
 
 ---
 

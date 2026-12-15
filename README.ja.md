@@ -120,23 +120,40 @@ flowchart LR
 
 ---
 
-## ベンチマーク（Notes アプリ、macOS）
+## ベンチマーク（macOS、クリーン環境）
 
-- **環境**：Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz、macOS 26.7.3（`x86_64`）、`1280x720` `.app` バンドル。
-- **方法**：Release ビルド、交互順序で 10 回実行、外部 `Popen` から `NOTES_VISIBLE` までを計測、`footprint` は全子プロセスを含む（[bench/REPORT.md](bench/REPORT.md)）。
+### Notes アプリ
 
 | 指標 | BaneLit | Tauri v2 | Electron |
 |---|---:|---:|---:|
-| **.app バンドルサイズ** | **3.22 MB** | 4.01 MB | 248.74 MB |
-| **初回起動（1回目）** | **319.38 ms** | 1038.24 ms | 844.20 ms |
-| **反復起動（2–10回目 中央値）** | **301.05 ms** `[298.82..408.57]` | 763.48 ms `[739.79..875.02]` | 801.04 ms `[788.24..824.13]` |
-| **メモリ（全プロセス）** | **25.0 MB** `[25.0..28.0]` | 60.8 MB `[52.4..73.3]` | 96.0 MB `[96.0..98.0]` |
-| **アイドル CPU（5秒安定）** | **0.00%** `[0.00..0.20]` | 0.60% `[0.40..0.80]` | 0.40% `[0.40..0.60]` |
+| **.app バンドルサイズ** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **初回起動（1回目）** | **380.63 ms** | 2115.39 ms | 819.80 ms |
+| **反復起動（2–10回目 中央値）** | **292.82 ms** `[287.55..298.36]` | 686.04 ms `[666.80..700.48]` | 672.10 ms `[660.50..692.60]` |
+| **メモリ（全プロセス）** | **25.0 MB** `[25.0..25.0]` | 65.4 MB `[52.2..66.3]` | 96.0 MB `[95.0..96.0]` |
+| **アイドル CPU（30秒）** | **0.03%** `[0.03..12.67]` | 0.17% `[0.13..1.30]` | 0.09% `[0.07..1.03]` |
+
+### Snippet Vault アプリ
+
+| 指標 | BaneLit | Tauri v2 | Electron |
+|---|---:|---:|---:|
+| **.app バンドルサイズ** | **3.59 MB** | 4.01 MB | 248.74 MB |
+| **初回起動（1回目）** | **320.13 ms** | 857.33 ms | 661.95 ms |
+| **反復起動（2–10回目 中央値）** | **318.39 ms** `[315.26..322.16]` | 696.35 ms `[688.12..701.65]` | 690.70 ms `[664.52..696.54]` |
+| **メモリ（全プロセス）** | **25.0 MB** `[25.0..25.0]` | 64.4 MB `[58.4..67.5]` | 101.0 MB `[100.0..101.0]` |
+| **アイドル CPU（30秒）** | **0.03%** `[0.00..1.03]` | 0.17% `[0.10..0.17]` | 0.10% `[0.07..0.17]` |
 
 ![Bundle Size](bench/charts/size.svg)
 ![Cold Start](bench/charts/cold_start.svg)
 ![Memory Footprint](bench/charts/footprint.svg)
 ![Idle CPU](bench/charts/idle_cpu.svg)
+![Snippet Vault Bundle Size](bench/charts/snippet_size.svg)
+![Snippet Vault Cold Start](bench/charts/snippet_cold_start.svg)
+![Snippet Vault Memory Footprint](bench/charts/snippet_footprint.svg)
+![Snippet Vault Idle CPU](bench/charts/snippet_idle_cpu.svg)
+
+### 計測方法と制限事項
+- **単一の Intel Mac（`i5-10210U`、`x86_64`）および単一 OS バージョン（`macOS 26.7.3`）のみ**：他機種・他 OS の結果とは比較できません。
+- BaneLit `v0.9.0-beta.2`（`install.sh`）、Tauri `2.13.1`、Electron `35.7.5`。各アプリ交互順序で 10 回、30 秒アイドル CPU 計測、`bench/results/2026-12-15.csv`（[bench/REPORT.md](bench/REPORT.md)）。
 
 ---
 
