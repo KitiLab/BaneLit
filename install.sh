@@ -4,6 +4,7 @@ set -eu
 REPO="KitiLab/BaneLit"
 PUBKEY="RWTqxBkPj/ULpKn0pS3oug1oUPbSAD8MgrbrYwU+zEqRzaf6uM1TrjWU"
 INSTALL_ROOT="${HOME}/.banelit"
+VERIFY_MODE="${BANELIT_VERIFY:-auto}"
 
 if [ "${1:-}" = "--uninstall" ] || [ "${BANELIT_UNINSTALL:-}" = "1" ]; then
   if [ -d "$INSTALL_ROOT" ]; then
@@ -35,9 +36,15 @@ for cmd in curl tar; do
     exit 1
   fi
 done
-if ! command -v minisign >/dev/null 2>&1; then
-  echo "error: 'minisign' is required to verify release signatures (brew install minisign / apt install minisign)" >&2
+
+HAS_MINISIGN=0
+if command -v minisign >/dev/null 2>&1; then
+  HAS_MINISIGN=1
+elif [ "$VERIFY_MODE" = "strict" ]; then
+  echo "error: 'minisign' is required when BANELIT_VERIFY=strict" >&2
   exit 1
+else
+  echo "warning: minisign not found; falling back to SHA256 checksum verification (set BANELIT_VERIFY=strict to require minisign)" >&2
 fi
 
 if [ -n "${BANELIT_RELEASE_BASE_URL:-}" ]; then
@@ -46,11 +53,11 @@ if [ -n "${BANELIT_RELEASE_BASE_URL:-}" ]; then
 else
   VERSION="${BANELIT_VERSION:-}"
   if [ -z "$VERSION" ]; then
-    RELEASES_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1")" || {
-      echo "error: failed to query GitHub releases for ${REPO}" >&2
+    ATOM="$(curl -fsSL "https://github.com/${REPO}/releases.atom")" || {
+      echo "error: failed to fetch https://github.com/${REPO}/releases.atom" >&2
       exit 1
     }
-    VERSION="$(printf '%s' "$RELEASES_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    VERSION="$(printf '%s' "$ATOM" | sed -n 's|.*releases/tag/\([^"]*\)".*|\1|p' | head -n 1)"
     if [ -z "$VERSION" ]; then
       echo "error: no releases found for ${REPO}" >&2
       exit 1
@@ -72,16 +79,18 @@ curl -fsSL -o "${TMPDIR}/SHA256SUMS" "${BASE_URL}/SHA256SUMS" || {
   echo "error: failed to download ${BASE_URL}/SHA256SUMS" >&2
   exit 1
 }
-curl -fsSL -o "${TMPDIR}/SHA256SUMS.minisig" "${BASE_URL}/SHA256SUMS.minisig" || {
-  echo "error: failed to download ${BASE_URL}/SHA256SUMS.minisig" >&2
-  exit 1
-}
 
-echo "Verifying minisign signature..."
-minisign -Vm "${TMPDIR}/SHA256SUMS" -P "$PUBKEY" >/dev/null || {
-  echo "error: minisign signature verification failed for SHA256SUMS" >&2
-  exit 1
-}
+if [ "$HAS_MINISIGN" -eq 1 ]; then
+  curl -fsSL -o "${TMPDIR}/SHA256SUMS.minisig" "${BASE_URL}/SHA256SUMS.minisig" || {
+    echo "error: failed to download ${BASE_URL}/SHA256SUMS.minisig" >&2
+    exit 1
+  }
+  echo "Verifying minisign signature..."
+  minisign -Vm "${TMPDIR}/SHA256SUMS" -P "$PUBKEY" >/dev/null || {
+    echo "error: minisign signature verification failed for SHA256SUMS" >&2
+    exit 1
+  }
+fi
 
 echo "Verifying SHA256 checksum..."
 EXPECTED="$(awk -v f="$ARCHIVE" '{sub(/^\*/, "", $2); if ($2 == f) print $1}' "${TMPDIR}/SHA256SUMS")"

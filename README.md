@@ -41,7 +41,7 @@ Modern desktop apps ship an entire Chromium browser or rely on OS WebViews that 
 
 ## Quick Start
 
-Install prebuilt binaries (no Rust/Go required; requires `minisign` for signature verification):
+Install prebuilt binaries (no Rust/Go required; verifies `minisign` if installed or falls back to SHA256 — see [docs/releasing.md](docs/releasing.md) for `BANELIT_VERSION`, `BANELIT_VERIFY=strict`, `BANELIT_UNINSTALL=1`):
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KitiLab/BaneLit/main/install.sh | sh
 ```

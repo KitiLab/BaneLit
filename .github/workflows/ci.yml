@@ -33,31 +33,39 @@ jobs:
       - name: Test install.sh (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y minisign; else brew install minisign; fi
           if BANELIT_VERSION=v0.0.0-missing sh ./install.sh; then exit 1; fi
           test ! -d "$HOME/.banelit/bin"
+          if BANELIT_VERIFY=strict sh ./install.sh; then exit 1; fi
+          # SHA256 fallback when minisign is missing
+          sh ./install.sh
+          "$HOME/.banelit/bin/banelit" --version
           sh ./install.sh --uninstall
-          if curl -fsSL "https://api.github.com/repos/KitiLab/BaneLit/releases?per_page=1" | grep -q '"tag_name"'; then
-            sh ./install.sh
-            "$HOME/.banelit/bin/banelit" --version
-            sh ./install.sh --uninstall
-          fi
+          # Full minisign + SHA256 verification
+          if [ "${{ runner.os }}" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y minisign; else brew install minisign; fi
+          BANELIT_VERIFY=strict sh ./install.sh
+          "$HOME/.banelit/bin/banelit" --version
+          sh ./install.sh --uninstall
       - name: Test install.ps1 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install minisign -y
           $env:BANELIT_VERSION = "v0.0.0-missing"
           try { .\install.ps1; exit 1 } catch { }
           if (Test-Path "$env:USERPROFILE\.banelit\bin") { exit 1 }
           $env:BANELIT_VERSION = ""
+          $env:BANELIT_VERIFY = "strict"
+          try { .\install.ps1; exit 1 } catch { }
+          # SHA256 fallback when minisign is missing
+          $env:BANELIT_VERIFY = "auto"
+          .\install.ps1
+          & "$env:USERPROFILE\.banelit\bin\banelit.exe" --version
           .\install.ps1 -Uninstall
-          $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/KitiLab/BaneLit/releases?per_page=1"
-          if ($rels.Count -gt 0) {
-            .\install.ps1
-            & "$env:USERPROFILE\.banelit\bin\banelit.exe" --version
-            .\install.ps1 -Uninstall
-          }
+          # Full minisign + SHA256 verification
+          choco install minisign -y
+          $env:BANELIT_VERIFY = "strict"
+          .\install.ps1
+          & "$env:USERPROFILE\.banelit\bin\banelit.exe" --version
+          .\install.ps1 -Uninstall
 
   linux-compat:
     runs-on: ubuntu-latest
