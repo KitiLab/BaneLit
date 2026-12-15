@@ -43,6 +43,28 @@ fn cjk_sample_text_has_no_missing_glyphs() {
 }
 
 #[test]
+fn all_11172_hangul_syllables_and_jamo_have_glyphs() {
+    let font = EmbeddedFont::new();
+    let mut count = 0usize;
+    for cp in 0xAC00u32..=0xD7A3u32 {
+        let ch = char::from_u32(cp).unwrap();
+        assert!(
+            font.has_glyph(ch),
+            "missing Hangul syllable {ch:?} (U+{cp:04X})"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 11_172);
+    for cp in 0x3131u32..=0x3163u32 {
+        let ch = char::from_u32(cp).unwrap();
+        assert!(
+            font.has_glyph(ch),
+            "missing Hangul Jamo {ch:?} (U+{cp:04X})"
+        );
+    }
+}
+
+#[test]
 fn cjk_notes_app_renders_byte_identically() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let html_path = root.join("apps/notes-cjk/index.html");

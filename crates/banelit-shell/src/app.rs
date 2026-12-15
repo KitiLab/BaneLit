@@ -1091,6 +1091,15 @@ impl BaneLitApp {
                 }
             }
             UiEvent::KeyChar { ch } => {
+                if !self.font.has_glyph(ch) {
+                    self.font.warn_missing_glyph(ch);
+                    if EmbeddedFont::is_cjk_char(ch) || std::env::var_os("BANELIT_DEV").is_some() {
+                        self.state.console_logs.push(format!(
+                            "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts cjk",
+                            ch as u32
+                        ));
+                    }
+                }
                 if let Some(fid) = self.interaction.focused {
                     let is_editable = matches!(
                         &self.state.doc.node(fid).kind,
@@ -1117,10 +1126,28 @@ impl BaneLitApp {
                 }
             }
             UiEvent::ImePreedit { text } => {
+                for ch in text.chars() {
+                    if !self.font.has_glyph(ch) {
+                        self.font.warn_missing_glyph(ch);
+                    }
+                }
                 self.ime_preedit = text;
                 self.dirty_paint = true;
             }
             UiEvent::ImeCommit { text } => {
+                for ch in text.chars() {
+                    if !self.font.has_glyph(ch) {
+                        self.font.warn_missing_glyph(ch);
+                        if EmbeddedFont::is_cjk_char(ch)
+                            || std::env::var_os("BANELIT_DEV").is_some()
+                        {
+                            self.state.console_logs.push(format!(
+                                "warning: missing glyph for '{ch}' (U+{:04X}); rebuild with --fonts cjk",
+                                ch as u32
+                            ));
+                        }
+                    }
+                }
                 self.ime_preedit.clear();
                 if let Some(fid) = self.interaction.focused
                     && matches!(

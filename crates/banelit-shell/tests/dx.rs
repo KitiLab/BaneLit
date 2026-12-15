@@ -714,3 +714,63 @@ fn range_slider_file_input_and_shortcut_work() {
     assert_eq!(app.state.doc.get_attribute(out, "data-sc"), Some("hit"));
     let _ = std::fs::remove_file(&storage);
 }
+
+#[test]
+fn cjk_typing_in_svelte_vue_and_preact_apps() {
+    use banelit_shell::UiEvent;
+
+    let sample = "中文 日本語 한국어 뷁";
+    for (rel, input_id, add_id) in [
+        ("apps/svelte-app/index.html", "svelte-input", "svelte-add"),
+        ("apps/vue-todo/index.html", "vue-input", "vue-add"),
+        ("apps/preact-todo/index.html", "todo-input", "add-btn"),
+    ] {
+        let mut app = app_from_repo(rel);
+        let inp = app.state.doc.get_element_by_id(input_id).unwrap();
+        assert!(app.click_node(inp));
+        app.handle_event(UiEvent::ImeCommit {
+            text: sample.to_string(),
+        });
+        assert_eq!(
+            app.state.doc.get_attribute(inp, "value"),
+            Some(sample),
+            "input value mismatch in {rel}"
+        );
+        if let Some(btn) = app.state.doc.get_element_by_id(add_id) {
+            assert!(app.click_node(btn));
+        } else {
+            assert!(app.click_by_role_and_label("button", "Add"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        app.pump_async();
+        app.render_if_needed();
+
+        let has_sample = app.state.doc.nodes.iter().any(
+            |n| matches!(&n.kind, banelit_core::dom::NodeKind::Text(t) if t.contains("한국어 뷁")),
+        );
+        assert!(has_sample, "expected CJK typed text in DOM for {rel}");
+
+        #[cfg(feature = "cjk")]
+        {
+            assert!(
+                app.font.missing_glyph_warnings().is_empty(),
+                "unexpected missing glyph warnings in {rel}: {:?}",
+                app.font.missing_glyph_warnings()
+            );
+        }
+        #[cfg(not(feature = "cjk"))]
+        {
+            assert!(
+                !app.font.missing_glyph_warnings().is_empty(),
+                "expected missing glyph warning without cjk feature in {rel}"
+            );
+            assert!(
+                app.state
+                    .console_logs
+                    .iter()
+                    .any(|l| l.contains("missing glyph")),
+                "expected missing glyph console log in {rel}"
+            );
+        }
+    }
+}
