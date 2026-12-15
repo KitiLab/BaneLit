@@ -1253,6 +1253,17 @@ impl BaneLitApp {
                     }
                 }
             }
+            UiEvent::DropFile { path } => {
+                use banelit_core::permissions::{Permission, PermissionDecision};
+                if self.state.permissions.check(Permission::Filesystem) == PermissionDecision::Allow
+                {
+                    let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+                    let detail = format!("{{\"path\":\"{escaped}\"}}");
+                    let _ = self
+                        .js
+                        .dispatch_window_event("filedrop", &detail, &mut self.state);
+                }
+            }
         }
         self.relayout_if_needed();
     }

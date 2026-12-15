@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"embed"
 	"encoding/binary"
@@ -294,6 +295,7 @@ func cmdPackage(args []string) error {
 	}
 	name := "BaneLitApp"
 	targetOS := runtime.GOOS
+	format := ""
 	outDir := "dist"
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
@@ -307,6 +309,11 @@ func cmdPackage(args []string) error {
 				targetOS = args[i+1]
 				i++
 			}
+		case "--format":
+			if i+1 < len(args) {
+				format = args[i+1]
+				i++
+			}
 		case "-o":
 			if i+1 < len(args) {
 				outDir = args[i+1]
@@ -318,12 +325,82 @@ func cmdPackage(args []string) error {
 	if err != nil {
 		return err
 	}
-	outPath, err := packageBundle(targetOS, name, bundled, outDir)
+	var outPath string
+	if format == "deb" {
+		outPath, err = buildDEB(name, bundled, outDir)
+	} else if format == "dmg" {
+		appDir, berr := packageBundle("darwin", name, bundled, outDir)
+		if berr != nil {
+			return berr
+		}
+		outPath, err = buildDMG(appDir, name, outDir)
+	} else {
+		outPath, err = packageBundle(targetOS, name, bundled, outDir)
+	}
 	if err != nil {
 		return err
 	}
 	fmt.Printf("packaged %s\n", outPath)
 	return nil
+}
+
+func buildDMG(appDir, name, outDir string) (string, error) {
+	dmgPath := filepath.Join(outDir, name+".dmg")
+	if err := runCmd("hdiutil", "create", "-volname", name, "-srcfolder", appDir, "-ov", "-format", "UDZO", dmgPath); err != nil {
+		return "", err
+	}
+	return dmgPath, nil
+}
+
+func buildDEB(name string, binBytes []byte, outDir string) (string, error) {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return "", err
+	}
+	pkg := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
+	debPath := filepath.Join(outDir, pkg+"_1.0.0_amd64.deb")
+
+	var ctrlBuf bytes.Buffer
+	cgw := gzip.NewWriter(&ctrlBuf)
+	ctw := tar.NewWriter(cgw)
+	control := fmt.Sprintf("Package: %s\nVersion: 1.0.0\nArchitecture: amd64\nMaintainer: BaneLit\nDescription: %s packaged with BaneLit\n", pkg, name)
+	_ = ctw.WriteHeader(&tar.Header{Name: "./control", Mode: 0o644, Size: int64(len(control))})
+	_, _ = ctw.Write([]byte(control))
+	_ = ctw.Close()
+	_ = cgw.Close()
+
+	var dataBuf bytes.Buffer
+	dgw := gzip.NewWriter(&dataBuf)
+	dtw := tar.NewWriter(dgw)
+	binDest := "./usr/local/bin/" + pkg
+	_ = dtw.WriteHeader(&tar.Header{Name: binDest, Mode: 0o755, Size: int64(len(binBytes))})
+	_, _ = dtw.Write(binBytes)
+	iconDest := "./usr/share/icons/hicolor/512x512/apps/" + pkg + ".png"
+	_ = dtw.WriteHeader(&tar.Header{Name: iconDest, Mode: 0o644, Size: int64(len(appIconPNG))})
+	_, _ = dtw.Write(appIconPNG)
+	desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\n", name, pkg, pkg)
+	_ = dtw.WriteHeader(&tar.Header{Name: "./usr/share/applications/" + pkg + ".desktop", Mode: 0o644, Size: int64(len(desktop))})
+	_, _ = dtw.Write([]byte(desktop))
+	_ = dtw.Close()
+	_ = dgw.Close()
+
+	var arBuf bytes.Buffer
+	arBuf.WriteString("!<arch>\n")
+	writeArMember(&arBuf, "debian-binary", []byte("2.0\n"))
+	writeArMember(&arBuf, "control.tar.gz", ctrlBuf.Bytes())
+	writeArMember(&arBuf, "data.tar.gz", dataBuf.Bytes())
+	if err := os.WriteFile(debPath, arBuf.Bytes(), 0o644); err != nil {
+		return "", err
+	}
+	return debPath, nil
+}
+
+func writeArMember(buf *bytes.Buffer, name string, data []byte) {
+	hdr := fmt.Sprintf("%-16s%-12d%-6d%-6d%-8o%-10d`\n", name, 0, 0, 0, 0o100644, len(data))
+	buf.WriteString(hdr)
+	buf.Write(data)
+	if len(data)%2 == 1 {
+		buf.WriteByte('\n')
+	}
 }
 
 func packageBundle(targetOS, name string, binBytes []byte, outDir string) (string, error) {

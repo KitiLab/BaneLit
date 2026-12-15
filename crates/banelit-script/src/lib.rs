@@ -141,6 +141,12 @@ pub trait JsEngine {
         event_type: &str,
         state: &mut ScriptState,
     ) -> Result<(), String>;
+    fn dispatch_window_event(
+        &mut self,
+        event_type: &str,
+        detail_json: &str,
+        state: &mut ScriptState,
+    ) -> Result<(), String>;
     fn pump_timers(&mut self, state: &mut ScriptState) -> Result<bool, String>;
 }
 
@@ -1098,6 +1104,36 @@ impl QuickJsEngine {
                         .is_ok()
                 })?,
             )?;
+            g.set(
+                "__bl_app_launch_url",
+                Function::new(ctx.clone(), || -> Option<String> {
+                    if let Ok(u) = std::env::var("BANELIT_LAUNCH_URL")
+                        && !u.is_empty()
+                    {
+                        return Some(u);
+                    }
+                    std::env::args().skip(1).find(|a| a.contains("://"))
+                })?,
+            )?;
+            g.set(
+                "__bl_app_set_autostart",
+                Function::new(ctx.clone(), |name: String, enabled: bool| -> String {
+                    let allowed = with_state(|st| {
+                        st.permissions.check(Permission::Filesystem) == PermissionDecision::Allow
+                    });
+                    if !allowed {
+                        return "permission denied".to_string();
+                    }
+                    let clean: String = name
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                        .collect();
+                    if clean.is_empty() {
+                        return "invalid app name".to_string();
+                    }
+                    set_os_autostart(&clean, enabled)
+                })?,
+            )?;
 
             ctx.eval::<(), _>(DOM_SHIM)?;
             Ok(())
@@ -1251,6 +1287,24 @@ impl JsEngine for QuickJsEngine {
         Ok(())
     }
 
+    fn dispatch_window_event(
+        &mut self,
+        event_type: &str,
+        detail_json: &str,
+        state: &mut ScriptState,
+    ) -> Result<(), String> {
+        let _guard = enter_state(state);
+        let call = format!(
+            "window.dispatchEvent(Object.assign({{ type: {:?}, target: window }}, JSON.parse({})));",
+            event_type,
+            js_string_literal(detail_json)
+        );
+        self.ctx
+            .with(|ctx| ctx.eval::<(), _>(call.as_str()))
+            .map_err(|e| format!("js window event error: {e}"))?;
+        self.drain_jobs()
+    }
+
     fn pump_timers(&mut self, state: &mut ScriptState) -> Result<bool, String> {
         let now = state.host.now_ms();
         let mut due = Vec::new();
@@ -1374,6 +1428,70 @@ fn js_string_literal(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+fn set_os_autostart(name: &str, enabled: bool) -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| name.to_string());
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(home) = std::env::var("HOME") else {
+            return "HOME not set".to_string();
+        };
+        let dir = PathBuf::from(home).join("Library/LaunchAgents");
+        let plist = dir.join(format!("dev.banelit.{name}.plist"));
+        if !enabled {
+            let _ = std::fs::remove_file(plist);
+            return "ok".to_string();
+        }
+        if std::fs::create_dir_all(&dir).is_err() {
+            return "failed to create LaunchAgents".to_string();
+        }
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>dev.banelit.{name}</string><key>ProgramArguments</key><array><string>{exe}</string></array><key>RunAtLoad</key><true/></dict></plist>\n"
+        );
+        std::fs::write(plist, xml)
+            .map(|_| "ok".to_string())
+            .unwrap_or_else(|e| e.to_string())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(home) = std::env::var("HOME") else {
+            return "HOME not set".to_string();
+        };
+        let dir = PathBuf::from(home).join(".config/autostart");
+        let desktop = dir.join(format!("{name}.desktop"));
+        if !enabled {
+            let _ = std::fs::remove_file(desktop);
+            return "ok".to_string();
+        }
+        if std::fs::create_dir_all(&dir).is_err() {
+            return "failed to create autostart".to_string();
+        }
+        let body = format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exe}\n");
+        std::fs::write(desktop, body)
+            .map(|_| "ok".to_string())
+            .unwrap_or_else(|e| e.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let res = if enabled {
+            std::process::Command::new("reg")
+                .args(["add", key, "/v", name, "/t", "REG_SZ", "/d", &exe, "/f"])
+                .status()
+        } else {
+            std::process::Command::new("reg")
+                .args(["delete", key, "/v", name, "/f"])
+                .status()
+        };
+        match res {
+            Ok(s) if s.success() => "ok".to_string(),
+            Ok(s) => format!("reg exit {s}"),
+            Err(e) => e.to_string(),
+        }
+    }
 }
 
 fn collect_text(doc: &Document, id: NodeId) -> String {
@@ -2091,7 +2209,9 @@ const app = {
   openWindow(title, html) { return __bl_app_open_window(String(title), String(html)); },
   notify(title, body) { return __bl_app_notify(String(title), String(body || "")); },
   openExternal(url) { return __bl_app_open_external(String(url)); },
-  acquireSingleInstance(name) { return __bl_app_single_instance(String(name)); }
+  acquireSingleInstance(name) { return __bl_app_single_instance(String(name)); },
+  getLaunchUrl() { return __bl_app_launch_url(); },
+  setAutoStart(name, enabled) { return __bl_app_set_autostart(String(name), Boolean(enabled)); }
 };
 "##;
 

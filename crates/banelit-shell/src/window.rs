@@ -172,6 +172,14 @@ impl ApplicationHandler<accesskit_winit::Event> for ShellRunner {
             WindowEvent::RedrawRequested => {
                 self.present();
             }
+            WindowEvent::DroppedFile(path) => {
+                self.app.handle_event(UiEvent::DropFile {
+                    path: path.to_string_lossy().into_owned(),
+                });
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let sf = (scale_factor * 64.0).round() as i32;
                 if sf >= 64 {

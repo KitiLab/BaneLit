@@ -62,4 +62,8 @@ Unsupported elements, attributes, selectors, properties, or values are rejected 
 - `app.notify(title, body)` (permissioned OS desktop notification, replayable via `Host`)
 - `app.openExternal(url)` (permissioned `http://`/`https://` host-allowlisted OS browser launch)
 - `app.acquireSingleInstance(name)` (OS lockfile single-instance check)
+- `app.setAutoStart(name, enabled)` (permissioned OS login item: LaunchAgent / `.desktop` autostart / HKCU Run)
+- `app.getLaunchUrl()` (returns deep-link URL passed via launch args, if any)
+- `window` `"filedrop"` event (`{ type: "filedrop", path }`, gated by `filesystem` permission)
+- `banelit package`: macOS `.app` / `.dmg`, Linux `.tar.gz` / `.deb`, Windows `.zip` (with `icon.icns` / `icon.png` / `icon.ico`)
 - `app.setMenu(items)`, `app.setTray(title)`, `app.openWindow(title, html)` (unsupported; permission-gated and returns `"unsupported"`)

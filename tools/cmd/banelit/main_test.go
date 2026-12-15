@@ -111,3 +111,19 @@ func TestInlineLocalStylesheets(t *testing.T) {
 		t.Fatalf("expected inlined CSS, got %s", string(out))
 	}
 }
+
+func TestPackageDebArchive(t *testing.T) {
+	dir := t.TempDir()
+	deb, err := buildDEB("MyApp", []byte("ELF_BIN"), dir)
+	if err != nil {
+		t.Fatalf("buildDEB failed: %v", err)
+	}
+	raw, err := os.ReadFile(deb)
+	if err != nil {
+		t.Fatalf("read deb: %v", err)
+	}
+	s := string(raw)
+	if !strings.HasPrefix(s, "!<arch>\n") || !strings.Contains(s, "debian-binary") || !strings.Contains(s, "control.tar.gz") || !strings.Contains(s, "data.tar.gz") {
+		t.Fatalf("invalid .deb archive structure")
+	}
+}

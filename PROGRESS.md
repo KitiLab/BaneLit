@@ -1,9 +1,13 @@
 # BaneLit Progress
 
 ## Current Milestone
-Batch 13 Complete (Step 6 Desktop: Windows dialogs, OS notifications, openExternal, single-instance lock)
+Batch 14 Complete (Desktop: Drag-and-drop filedrop, deep links, auto-start, .dmg & .deb installers)
 
 ## Done
+- **Batch 14 (Desktop Installers, DnD, Deep Links, Auto-Start)**:
+  - `WindowEvent::DroppedFile` -> permissioned `window` `"filedrop"` event.
+  - `app.getLaunchUrl()`, permissioned `app.setAutoStart(name, enabled)` (macOS LaunchAgent / Linux `.desktop` / Windows HKCU Run).
+  - `banelit package --format dmg` (`hdiutil`) and `--format deb` (pure-Go `.deb` `ar` + `tar.gz`).
 - **Batch 13 (Desktop OS Integrations)**:
   - Windows PowerShell `OpenFileDialog` / `SaveFileDialog` (env-var parameterized).
   - Permissioned `app.notify(title, body)` (`Permission::Notifications`, `HostEvent::Notify`, macOS/Linux/Windows).

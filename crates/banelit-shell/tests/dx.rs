@@ -535,3 +535,58 @@ fn svelte4_todo_app_works_end_to_end() {
     assert!(app.state.doc.get_element_by_id("stoggle-3").is_none());
     assert_eq!(heading_text(&app), "Svelte Tasks (0 left)");
 }
+
+#[test]
+fn filedrop_and_autostart_respect_permissions() {
+    use banelit_shell::UiEvent;
+
+    let html = r#"<!DOCTYPE html>
+<html><body>
+  <div id="out">none</div>
+  <script>
+    window.addEventListener("filedrop", (e) => {
+      document.getElementById("out").textContent = e.path;
+    });
+    document.getElementById("out").setAttribute("data-auto", app.setAutoStart("Demo", true));
+  </script>
+</body></html>"#;
+    let storage = std::env::temp_dir().join("banelit_drop_test.storage.tsv");
+    let _ = std::fs::remove_file(&storage);
+    let mut app = BaneLitApp::from_html(
+        "drop.html",
+        html,
+        storage.clone(),
+        400,
+        200,
+        Box::new(NativeHost::default()),
+    )
+    .unwrap();
+    let out = app.state.doc.get_element_by_id("out").unwrap();
+    assert_eq!(
+        app.state.doc.get_attribute(out, "data-auto"),
+        Some("permission denied")
+    );
+
+    // Denied by default -> filedrop must not fire
+    app.handle_event(UiEvent::DropFile {
+        path: "/tmp/secret.txt".into(),
+    });
+    let out = app.state.doc.get_element_by_id("out").unwrap();
+    let txt = match &app.state.doc.node(app.state.doc.node(out).children[0]).kind {
+        banelit_core::dom::NodeKind::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(txt, "none");
+
+    // Allowed -> filedrop fires with dropped path
+    app.state.permissions.filesystem = true;
+    app.handle_event(UiEvent::DropFile {
+        path: "/tmp/readme.md".into(),
+    });
+    let txt2 = match &app.state.doc.node(app.state.doc.node(out).children[0]).kind {
+        banelit_core::dom::NodeKind::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    assert_eq!(txt2, "/tmp/readme.md");
+    let _ = std::fs::remove_file(&storage);
+}
